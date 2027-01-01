@@ -55,7 +55,7 @@ kind delete cluster --name cronguard-demo
 
 ## Embedding in the README
 
-Once uploaded to asciinema.org, swap the README's "Walkthrough" code block for:
+Once uploaded to asciinema.org, replace the image in the README's "Walkthrough" section with:
 
 ```markdown
 [![asciicast](https://asciinema.org/a/<id>.svg)](https://asciinema.org/a/<id>)

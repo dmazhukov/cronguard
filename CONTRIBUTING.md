@@ -10,8 +10,6 @@ cd cronguard
 make test        # runs unit + envtest
 ```
 
-`make test` is the single command used in CI. If it passes locally, your PR will pass the primary CI job.
-
 For the full setup — pre-commit hooks, branching strategy, release process — see [docs/development.md](docs/development.md).
 
 ## Workflow
@@ -22,28 +20,17 @@ For the full setup — pre-commit hooks, branching strategy, release process —
 4. Run `make lint test`.
 5. Submit a PR with a clear description.
 
-## Commit style
-
-Use [Conventional Commits](https://www.conventionalcommits.org/):
-
-```
-feat(controller): handle CronJob suspend
-fix(metrics): emit 0 for nil LastSuccessTime
-docs(readme): add PromQL examples
-```
-
 ## Code style
 
-- `gofmt` + `goimports` via `make fmt`.
-- Linters: `make lint` (golangci-lint).
+- Linters and formatters: `make lint`; `bin/golangci-lint run --fix` fixes the formatting.
 - Keep files focused on one responsibility.
 - Keep comments minimal — only explain why, not what.
 
 ## Testing philosophy
 
 - Pure logic (schedule, history) uses stdlib `testing` with table-driven cases.
-- Controller behaviour uses Ginkgo + Gomega with `envtest`.
-- No mocked apiserver — only the real one embedded via `envtest`.
+- Controller behaviour uses Ginkgo + Gomega: the fake client (`rig_test.go`) by
+  default, `envtest` only for what needs a real API server or the manager.
 
 ## Reporting security issues
 

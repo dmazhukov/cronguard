@@ -3,7 +3,6 @@
 - **Status:** accepted
 - **Date:** 2026-09-05
 - **Supersedes:** nothing
-- **Defect:** M5
 
 ## Context
 
@@ -22,15 +21,12 @@ The numbers are not marginal. A `*/5 * * * *` CronJob with
 `ttlSecondsAfterFinished: 60`, an operator restart after two hours of downtime,
 and 23 successful runs in between yields 23 phantom missed runs, a
 `ScheduleHealthy=False`, a `Ready=False`, and — because the burn counter takes
-the positive delta — a single +23 step that trips `CronGuardMissedRunsBurnFast`.
-A page, for a CronJob that ran perfectly 23 times.
+the positive delta — a single +23 step in it, for a CronJob that ran perfectly
+23 times.
 
 `batchv1.CronJob.status.lastScheduleTime` records the same fact without the
 decay: it lives on an object nothing garbage-collects. We already fetch that
 object. We were ignoring its status.
-
-The project's correctness-campaign notes call this option "a smaller stance
-change" and gate it on an ADR. This is that ADR.
 
 ## Decision
 
@@ -75,14 +71,6 @@ kube-controller-manager, which is not a dependency of this repository and cannot
 be verified from this checkout. If a future Kubernetes release advanced the
 field on a skipped slot, CronGuard would quietly start masking real misses.
 
-Be honest about what guards that. The `blackout` and `catchup` specs in
-`internal/controller/correctness_test.go` hand-write
-`cj.Status.LastScheduleTime` against a fake client, so they pin *CronGuard's
-arithmetic given a field value* — not upstream's rule for writing it. Nothing
-in this checkout can detect an upstream semantic change; kube-controller-manager
-is not a dependency here. The real tripwire would be an e2e assertion against a
-live control plane, and there isn't one.
-
 ### What we deliberately excluded
 
 `status.lastSuccessfulTime` is a **completion** time, not a slot time. Take
@@ -122,8 +110,7 @@ never counted.
 We accept this. The over-count it replaces fires on every TTL-GC cluster after
 any operator restart; this under-count requires the control plane itself to fail
 and recover inside the operator's own downtime, a window in which cluster-level
-alerting is already firing. The behaviour is pinned by the `catchup` spec so it
-is a documented trade rather than a discovery.
+alerting is already firing.
 
 Separately and unchanged by this decision: `status.missedRuns` is a *current
 streak*, and the burn counter accrues its positive delta, so a miss streak that
@@ -131,22 +118,21 @@ both begins and ends while the operator is not running is invisible. Neither
 `lastScheduleTime` nor `lastSuccessfulTime` records skipped slots, so this is
 not recoverable from the Kubernetes API at all.
 
+## Addendum (2026-10-30): a second floor for deliberate pauses
+
+The floor is also the `lastTransitionTime` of `Reconciled` while it is True:
+slots that pass during a suspend, a missing CronJob or an unusable schedule are
+not charged, and the streak before the pause is dropped. A change of the
+schedule or time zone moves that time to now as well: the slots before it
+belong to another schedule. If the operator is down across the resume, the
+slots up to its first reconcile are not charged either; accepted, because the
+alternative charges the whole pause. A pause or a re-creation that both starts
+and ends while the operator is down is invisible to it: a re-creation is covered
+by the CronJob's `creationTimestamp`, a suspend is not, and its slots count as
+missed until the next run starts.
+
 ## Alternatives considered
-
-**Document the limitation and change nothing.** This was the previous stance. It
-leaves a routine, high-magnitude false positive on the project's flagship
-burn-rate alert.
-
-**Assume every unobserved slot was missed.** That is what the code already did,
-and it is what produced the defect.
 
 **Read run history from Prometheus** (the `--prometheus-url` idea). It would
 close the streak-inside-downtime gap too, but it breaks the read-only,
 no-outbound-IO stance and needs its own ADR.
-
-## Compliance
-
-No CRD, CEL, RBAC, metric-name, label or cardinality change. The collector stays
-list-driven over status with no scrape-time API calls. We read more of an object
-already fetched under an existing `get;list;watch` grant, and write nothing to
-it.
