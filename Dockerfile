@@ -1,6 +1,4 @@
-# syntax=docker/dockerfile:1.6
-
-FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -26,18 +24,12 @@ RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build \
       -X main.buildDate=${BUILD_DATE}" \
     -o manager cmd/main.go
 
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
-# OCI image annotations (https://specs.opencontainers.org/image-spec/annotations/).
-# `org.opencontainers.image.source` is what GHCR reads to link the image to
-# its source repository in the registry UI; supply-chain tools (e.g. Sigstore
-# rekor lookups, dependency-track) consume it to trace provenance. The other
-# labels are conventional image metadata. Values for version/revision/created
-# come from --build-arg in CI; they remain literal strings rather than
-# evaluating in the runtime stage.
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
+# GHCR links the image to its repository by image.source.
 LABEL org.opencontainers.image.source="https://github.com/dmazhukov/cronguard"
 LABEL org.opencontainers.image.description="SLO-style observability operator for Kubernetes CronJobs"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
