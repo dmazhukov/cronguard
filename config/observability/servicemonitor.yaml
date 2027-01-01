@@ -39,9 +39,3 @@ spec:
       # scheme: https
       # tlsConfig:
       #   insecureSkipVerify: true
-      # With more than one replica, keep only the leader
-      # (cronguard.io/role: leader) or Prometheus double-counts every gauge:
-      # relabelings:
-      #   - sourceLabels: [__meta_kubernetes_pod_label_cronguard_io_role]
-      #     regex: leader
-      #     action: keep

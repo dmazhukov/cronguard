@@ -1,4 +1,8 @@
 {{- if .Values.prometheusRule.enabled }}
+{{- /* helm upgrade --reuse-values renders this against the values of the
+release it upgrades, which lack any threshold added since: the burn-rate
+ones before 0.3.0. The defaults repeat values.yaml. */}}
+{{- $t := .Values.prometheusRule.thresholds | default dict }}
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -13,12 +17,33 @@ spec:
   groups:
     - name: cronguard.slo
       interval: {{ .Values.prometheusRule.interval }}
+      # Every expression aggregates to the monitor's own labels. Without that
+      # an alert carries the scrape's pod and instance labels, and replacing
+      # the operator pod resolves it and restarts its for:. exported_namespace
+      # stays for a Prometheus that enforces its own namespace label, where it
+      # is the only label left that holds the monitor's namespace. cluster
+      # stays for a ruler that evaluates several clusters at once (Thanos
+      # Ruler, Mimir), where it is all that tells the same monitor in two
+      # clusters apart; by() on a label a series lacks changes nothing.
+      #
+      # A replacement also leaves no series at all for a while: the chart
+      # rolls out with maxSurge 0, and a standby exports nothing until it has
+      # waited out the 15s lease and leads.
+      # last_over_time over 3m keeps the old pod's last value through about a
+      # minute without data, plus an image pull, for pending and firing alerts
+      # alike. The price: the False series of a monitor that recovered still
+      # counts until it is 3m old. keep_firing_for would hold firing alerts
+      # only, and a PrometheusRule CRD older than prometheus-operator 0.66
+      # rejects it under kubectl apply and Helm 4. The burn-rate windows keep
+      # the old pod's samples anyway.
+      #
+      # config/prometheus/rules.yaml is generated from this file: make sync-rules.
       rules:
         - alert: CronGuardScheduleMissed
-          expr: cronguard_condition{type="ScheduleHealthy"} == 0
-          for: {{ .Values.prometheusRule.thresholds.scheduleMissed.for }}
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="ScheduleHealthy"}[3m]) == 0)
+          for: {{ dig "scheduleMissed" "for" "5m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.scheduleMissed.severity }}
+            severity: {{ dig "scheduleMissed" "severity" "warning" $t }}
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ "{{ $labels.namespace }}/{{ $labels.name }}" }} has missed runs"
@@ -26,10 +51,10 @@ spec:
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/schedule-missed.md"
 
         - alert: CronGuardConsecutiveFailures
-          expr: cronguard_condition{type="ExecutionHealthy"} == 0
-          for: {{ .Values.prometheusRule.thresholds.consecutiveFailures.for }}
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="ExecutionHealthy"}[3m]) == 0)
+          for: {{ dig "consecutiveFailures" "for" "5m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.consecutiveFailures.severity }}
+            severity: {{ dig "consecutiveFailures" "severity" "warning" $t }}
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ "{{ $labels.namespace }}/{{ $labels.name }}" }} has consecutive failures"
@@ -37,10 +62,10 @@ spec:
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/consecutive-failures.md"
 
         - alert: CronGuardDurationExceeded
-          expr: cronguard_condition{type="DurationHealthy"} == 0
-          for: {{ .Values.prometheusRule.thresholds.durationExceeded.for }}
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="DurationHealthy"}[3m]) == 0)
+          for: {{ dig "durationExceeded" "for" "1m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.durationExceeded.severity }}
+            severity: {{ dig "durationExceeded" "severity" "info" $t }}
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ "{{ $labels.namespace }}/{{ $labels.name }}" }} duration SLO breached"
@@ -48,71 +73,75 @@ spec:
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/duration-exceeded.md"
 
         - alert: CronGuardNotReady
-          expr: cronguard_condition{type="Ready"} == 0
-          for: {{ .Values.prometheusRule.thresholds.notReady.for }}
+          # Ready takes the reason of the first False axis. The axis reasons
+          # have alerts of their own and a suspend is a pause someone asked
+          # for, so they are excluded; excluding rather than listing keeps a
+          # reason added later paging. reason is not kept: it can change while
+          # Ready stays False, and a new label set would restart for:.
+          # == 0 filters before min: Unknown is -1, so a recent Unknown sample
+          # under the old reason would otherwise hide a new False for 3m.
+          expr: |
+            min by (cluster, namespace, exported_namespace, name, cronjob, type) (
+              last_over_time(cronguard_condition{type="Ready",reason!~"ScheduleMissed|ConsecutiveFailures|DurationExceeded|CronJobSuspended"}[3m]) == 0
+            )
+          for: {{ dig "notReady" "for" "10m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.notReady.severity }}
+            severity: {{ dig "notReady" "severity" "critical" $t }}
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ "{{ $labels.namespace }}/{{ $labels.name }}" }} is not Ready"
-            description: "Ready condition is False for CronJob {{ "{{ $labels.cronjob }}" }}: {{ "{{ $labels.reason }}" }}."
+            description: "Ready is False for CronJob {{ "{{ $labels.cronjob }}" }} for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n {{ "{{ if $labels.exported_namespace }}{{ $labels.exported_namespace }}{{ else }}{{ $labels.namespace }}{{ end }} {{ $labels.name }}" }} for the reason and message."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/not-ready.md"
 
+        # The thresholds count misses per monitor; they are not a fraction of
+        # the runs the schedule expects. sum, not min: each operator process
+        # counts into a series of its own.
         - alert: CronGuardMissedRunsBurnFast
           expr: |
-            (rate(cronguard_missed_runs_total[5m]) * 60) > {{ .Values.prometheusRule.thresholds.missedRunsBurnFast.fastRate }}
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[5m])) * 60) > {{ dig "missedRunsBurnFast" "fastRate" 1 $t }}
             and
-            (rate(cronguard_missed_runs_total[1h]) * 3600) > {{ .Values.prometheusRule.thresholds.missedRunsBurnFast.slowRate }}
-          for: {{ .Values.prometheusRule.thresholds.missedRunsBurnFast.for }}
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[1h])) * 3600) > {{ dig "missedRunsBurnFast" "slowRate" 6 $t }}
+          for: {{ dig "missedRunsBurnFast" "for" "2m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.missedRunsBurnFast.severity }}
+            severity: {{ dig "missedRunsBurnFast" "severity" "warning" $t }}
             component: cronguard
           annotations:
-            summary: "CronJobMonitor {{ "{{ $labels.namespace }}" }}/{{ "{{ $labels.name }}" }} burning fast"
-            description: "Schedule SLO error budget consumed (≥{{ .Values.prometheusRule.thresholds.missedRunsBurnFast.fastRate }} missed/min over 5min and ≥{{ .Values.prometheusRule.thresholds.missedRunsBurnFast.slowRate }} missed/hour over 1h). Investigate scheduler or controller-manager."
+            summary: "CronJobMonitor {{ "{{ $labels.namespace }}/{{ $labels.name }}" }} burning fast"
+            description: "Missed runs counted for this monitor: more than {{ dig "missedRunsBurnFast" "fastRate" 1 $t }} per minute over the last 5 minutes and more than {{ dig "missedRunsBurnFast" "slowRate" 6 $t }} over the last hour."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/burn-rate-missed-runs.md"
 
         - alert: CronGuardMissedRunsBurnSlow
           expr: |
-            (rate(cronguard_missed_runs_total[1h]) * 3600) > {{ .Values.prometheusRule.thresholds.missedRunsBurnSlow.fastRate }}
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[1h])) * 3600) > {{ dig "missedRunsBurnSlow" "fastRate" 1 $t }}
             and
-            (rate(cronguard_missed_runs_total[6h]) * 21600) > {{ .Values.prometheusRule.thresholds.missedRunsBurnSlow.slowRate }}
-          for: {{ .Values.prometheusRule.thresholds.missedRunsBurnSlow.for }}
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[6h])) * 21600) > {{ dig "missedRunsBurnSlow" "slowRate" 3 $t }}
+          for: {{ dig "missedRunsBurnSlow" "for" "15m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.missedRunsBurnSlow.severity }}
+            severity: {{ dig "missedRunsBurnSlow" "severity" "info" $t }}
             component: cronguard
           annotations:
-            summary: "CronJobMonitor {{ "{{ $labels.namespace }}" }}/{{ "{{ $labels.name }}" }} burning slow"
-            description: "Schedule SLO error budget consumed slowly (≥{{ .Values.prometheusRule.thresholds.missedRunsBurnSlow.fastRate }} missed/hour over 1h and ≥{{ .Values.prometheusRule.thresholds.missedRunsBurnSlow.slowRate }} missed/6h over 6h). Watch the trend."
+            summary: "CronJobMonitor {{ "{{ $labels.namespace }}/{{ $labels.name }}" }} burning slow"
+            description: "Missed runs counted for this monitor: more than {{ dig "missedRunsBurnSlow" "fastRate" 1 $t }} per hour over the last hour and more than {{ dig "missedRunsBurnSlow" "slowRate" 3 $t }} over the last 6 hours. Watch the trend."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/burn-rate-missed-runs.md"
 
     - name: cronguard.platform
       interval: {{ .Values.prometheusRule.interval }}
       rules:
         - alert: CronGuardOperatorDown
-          # `absent()` over a metric the operator always emits when running.
-          # When CronGuard is scaled to 0 / crashlooping / unscheduled, its
-          # Service has no endpoints and Prometheus *drops* the `up{...}` series
-          # entirely (rather than holding it at 0). A naive `up{...} == 0`
-          # matcher matches no series in that state and silently never fires —
-          # confirmed by 7-day soak (2026-05-15: 3-min replicas=0 produced
-          # zero alert firings under the previous expr). `absent()` handles
-          # both crashloop (series at 0) and scale-to-0 (series gone) uniformly.
-          # The namespace matcher needs a namespace label on the scraped series,
-          # which the chart's ServiceMonitor adds. cronguard_build_info itself
-          # carries none, so with any other scrape setup the matcher would
-          # match nothing and the alert would fire forever.
+          # absent(), not up == 0: with no pod behind the Service there is no up
+          # series at all. The namespace matcher needs the label that the
+          # chart's ServiceMonitor adds; without it the alert would always fire.
           {{- if .Values.serviceMonitor.enabled }}
           expr: absent(cronguard_build_info{namespace="{{ .Release.Namespace }}"}) == 1
           {{- else }}
           expr: absent(cronguard_build_info) == 1
           {{- end }}
-          for: {{ .Values.prometheusRule.thresholds.operatorDown.for }}
+          for: {{ dig "operatorDown" "for" "2m" $t }}
           labels:
-            severity: {{ .Values.prometheusRule.thresholds.operatorDown.severity }}
+            severity: {{ dig "operatorDown" "severity" "critical" $t }}
             component: cronguard
           annotations:
             summary: "CronGuard operator is down"
-            description: "Prometheus has not seen any cronguard_build_info series{{ if .Values.serviceMonitor.enabled }} from namespace {{ .Release.Namespace }}{{ end }} for at least {{ .Values.prometheusRule.thresholds.operatorDown.for }}. The operator is crashlooping, unscheduled, scaled to 0, or unreachable."
+            description: "Prometheus has not seen any cronguard_build_info series{{ if .Values.serviceMonitor.enabled }} from namespace {{ .Release.Namespace }}{{ end }} for at least {{ dig "operatorDown" "for" "2m" $t }}. The operator is crashlooping, unscheduled, scaled to 0, without a leader, unreachable, or failing to serve /metrics."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/operator-down.md"
 {{- end }}
