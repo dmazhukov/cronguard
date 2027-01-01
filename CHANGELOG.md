@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2027-01-01
+
+### Action needed
+
+- **Alertmanager:** CronGuard's monitor alerts now carry only `cluster`, `namespace`, `exported_namespace`, `name`, and where they apply `cronjob`, `type` and `reason`. Routes, inhibitions and silences that match on `pod`, `instance`, `job` or another scrape label must match on `alertname`, `namespace` and `name` instead. Alerts that are firing during the upgrade resolve once and fire again.
+- **Your own RBAC:** events go through the `events.k8s.io` API group. Grant `create` and `patch` on `events` there, or they are lost.
+- **Single-namespace installs:** with `namespace` set, the chart grants access in that namespace only, no longer in the whole cluster. The namespace must exist before the upgrade, and after you delete and recreate it run `helm upgrade` again.
+- **Raw manifests:** the alert changes arrive when you apply `config/observability` again. `kubectl apply` does not delete what `install.yaml` no longer contains, and until you do, the operator can still patch pods in its namespace. After the upgrade run `kubectl -n cronguard-system delete rolebinding/cronguard-manager-self-rolebinding role/cronguard-manager-self-role clusterrole/cronguard-metrics-reader`; `/metrics` never checked the last one.
+- **Scrape interval:** keep it under 3 minutes. With a longer one `CronGuardScheduleMissed`, `CronGuardConsecutiveFailures` and `CronGuardNotReady` stop firing.
+- **Your own scrape config:** only the leader exports CronGuard's metrics now, and pods no longer carry the label `cronguard.io/role`. Remove a filter on it, or Prometheus finds no target. With several replicas scrape every pod, not the Service address, which can answer from a standby.
+- **Your own queries:** `cronguard_reconcile_duration_seconds` has no `namespace` and `name` labels any more; they made up half of all series.
+
+### Changed
+
+- **`CronGuardNotReady` pages only when a monitor cannot judge its CronJob:** `CronJobNotFound`, `InvalidSchedule`, `UnsatisfiableSchedule`, `InvalidTimeZone`. It used to repeat every missed run, failure streak and slow run at `critical`, and to page for a suspended CronJob; raise `prometheusRule.thresholds.<alert>.severity` to escalate those.
+- **A missed run counts as soon as its grace period ends, not one schedule period later.** With a non-zero `gracePeriodSeconds` (default 60) `CronGuardScheduleMissed` fires that much earlier.
+- **Missed runs are counted from the moment a CronJob is resumed, recreated, or gets another schedule or time zone.** Slots of a pause, or slots the new schedule would have had before the change, used to count as missed at once; `missedRuns` can drop on upgrade for that reason (limits: [ADR 0001](docs/adr/0001-cronjob-status-as-missed-run-floor.md)).
+- A suspend, a resume and a schedule edit show in the status at once. Monitors that cannot judge their CronJob are no longer polled every 30 seconds.
+- The condition alerts survive the replacement of the operator pod, and resolve about 3 minutes after the monitor recovers. After a restart the burn-rate alerts see the first new miss, but not the backlog counted at start.
+- The operator's RBAC covers only the calls it makes: it can no longer change a monitor's spec or patch pods.
+- Releases no longer carry `checksums.txt`; `gh attestation verify` checks the same files.
+
+### Fixed
+
+- **The operator needs a third of the memory.** With 5,000 Jobs of 16 KB the peak fell from 330 to under 100 MiB; the chart's limit is 256Mi, and `install.yaml` now has the same.
+- **Time zone rules are tzdata 2026f, 0.4.5 has 2026c.** Since 2026-11-01 a daily schedule in `America/Winnipeg`, `America/Inuvik` or `America/Havana` is off by an hour there, and reports a missed run every day if kube-controller-manager has the new rules.
+- Runs are recorded while a CronJob is suspended or its schedule cannot be judged; they used to stay `Running`, and their outcome was lost. Failures and slow runs of an `@every` CronJob therefore alert now.
+- A failure streak as long as `historyLimit` no longer disappears each time the next run starts; with Jobs that run most of the period `CronGuardConsecutiveFailures` never fired.
+- **With `concurrencyPolicy: Allow`, a run that quicker ones overtook is judged when it ends.** It was compared by its start, so a slow or failed run that ended after a later-started one was overlooked.
+- A schedule at 03:45 in `Pacific/Chatham` no longer reports 100,000 missed runs on the day daylight saving ends.
+- **With several replicas, metrics come back after a leader change.** Prometheus did not notice that the new leader's label had changed, dropped it as a standby, and `CronGuardOperatorDown` fired for a healthy operator.
+- A run recorded while the clock was ahead no longer hides missed runs until that time comes.
+- `podDisruptionBudget.maxUnavailable` takes effect.
+- `helm upgrade --reuse-values` works with the alerts turned on for a release first installed from chart 0.2.x.
+- The install notes' example reaches `Ready`, and the docs install the latest release instead of the one before it.
+- Docs: releases in one operator namespace share a leader-election Lease, so run one release per namespace.
+
+### Security
+
+- Go 1.27.5 and `golang.org/x/net` 0.64.0 fix what govulncheck reports for 0.4.5, including GO-2026-7051 and GO-2026-7052; the base image brings `ca-certificates` with DSA-6572-1.
+- The published image is scanned every week, so a fix that needs a release opens an issue.
+
 ## [0.4.5] - 2026-10-17
 
 ### Fixed
