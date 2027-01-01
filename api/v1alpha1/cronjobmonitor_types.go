@@ -225,7 +225,3 @@ type CronJobMonitorList struct {
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []CronJobMonitor `json:"items"`
 }
-
-// Type registration moved to groupversion_info.go's addKnownTypes() so the
-// API package no longer depends on controller-runtime's deprecated
-// scheme.Builder helper.

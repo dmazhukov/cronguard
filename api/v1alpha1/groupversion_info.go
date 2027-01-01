@@ -25,30 +25,12 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-var (
-	// SchemeGroupVersion is group version used to register these objects.
-	// This name is used by applyconfiguration generators (e.g. controller-gen).
-	SchemeGroupVersion = schema.GroupVersion{Group: "monitoring.cronguard.io", Version: "v1alpha1"}
+// SchemeGroupVersion is group version used to register these objects.
+// This name is used by applyconfiguration generators (e.g. controller-gen).
+var SchemeGroupVersion = schema.GroupVersion{Group: "monitoring.cronguard.io", Version: "v1alpha1"}
 
-	// GroupVersion is an alias for SchemeGroupVersion, for backward compatibility.
-	GroupVersion = SchemeGroupVersion
-
-	// SchemeBuilder is used to add go types to the GroupVersionKind scheme.
-	// We use runtime.SchemeBuilder directly (instead of controller-runtime's
-	// pkg/scheme.Builder) so the API package doesn't pull controller-runtime
-	// as a dependency — the controller-runtime helper was deprecated in
-	// v0.24+ specifically to keep API packages thin.
-	SchemeBuilder = runtime.NewSchemeBuilder(addKnownTypes)
-
-	// AddToScheme adds the types in this group-version to the given scheme.
-	AddToScheme = SchemeBuilder.AddToScheme
-)
-
-// addKnownTypes registers the v1alpha1 API types and metav1 list/object kinds
-// with the supplied runtime scheme. Equivalent to what
-// controller-runtime's scheme.Builder used to do, but written against
-// apimachinery directly so this package has no controller-runtime dependency.
-func addKnownTypes(scheme *runtime.Scheme) error {
+// AddToScheme adds the types in this group-version to the given scheme.
+func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(SchemeGroupVersion,
 		&CronJobMonitor{},
 		&CronJobMonitorList{},

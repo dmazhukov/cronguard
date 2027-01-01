@@ -2,20 +2,21 @@
 package metrics
 
 import (
+	"context"
+	"time"
+
 	"github.com/prometheus/client_golang/prometheus"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	monitoringv1alpha1 "github.com/dmazhukov/cronguard/api/v1alpha1"
+	"github.com/dmazhukov/cronguard/internal/history"
 )
 
-// Lister returns a cached list of CronJobMonitor objects.
-type Lister interface {
-	List() []monitoringv1alpha1.CronJobMonitor
-}
-
-// Collector is a Prometheus custom collector that reads from a Lister at scrape time.
+// Collector is a Prometheus custom collector that reads CronJobMonitors at scrape time.
 type Collector struct {
-	lister Lister
+	reader client.Reader
 
 	lastSuccess  *prometheus.Desc
 	lastFailure  *prometheus.Desc
@@ -31,10 +32,10 @@ type Collector struct {
 
 var baseLabels = []string{"namespace", "name", "cronjob"}
 
-// NewCollector constructs a Collector backed by the given lister.
-func NewCollector(l Lister) *Collector {
+// NewCollector constructs a Collector that lists CronJobMonitors with r.
+func NewCollector(r client.Reader) *Collector {
 	return &Collector{
-		lister: l,
+		reader: r,
 		lastSuccess: prometheus.NewDesc(
 			"cronguard_last_success_timestamp_seconds",
 			"Unix time of last successful Job; 0 if never",
@@ -69,7 +70,7 @@ func NewCollector(l Lister) *Collector {
 			baseLabels, nil),
 		runningJobs: prometheus.NewDesc(
 			"cronguard_running_jobs",
-			"Currently-running Jobs owned by the watched CronJob",
+			"Running Jobs in status.recentExecutions",
 			baseLabels, nil),
 		condition: prometheus.NewDesc(
 			"cronguard_condition",
@@ -94,13 +95,20 @@ func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect implements prometheus.Collector.
 func (c *Collector) Collect(ch chan<- prometheus.Metric) {
-	for _, cjm := range c.lister.List() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var monitors monitoringv1alpha1.CronJobMonitorList
+	if err := c.reader.List(ctx, &monitors); err != nil {
+		log.Log.WithName("metrics").Error(err, "list CronJobMonitors")
+		return
+	}
+	for _, cjm := range monitors.Items {
 		labels := []string{cjm.Namespace, cjm.Name, cjm.Spec.CronJobRef.Name}
 		ch <- prometheus.MustNewConstMetric(c.lastSuccess, prometheus.GaugeValue, tsValue(cjm.Status.LastSuccessTime), labels...)
 		ch <- prometheus.MustNewConstMetric(c.lastFailure, prometheus.GaugeValue, tsValue(cjm.Status.LastFailureTime), labels...)
 		ch <- prometheus.MustNewConstMetric(c.lastSchedule, prometheus.GaugeValue, tsValue(cjm.Status.LastScheduleTime), labels...)
-		// No upcoming slot (an unsatisfiable schedule, or not yet reconciled)
-		// is an absent series, not 0: a 0 reads as a run expected in 1970.
+		// Without an upcoming slot the series is absent, not 0: a 0 reads as a
+		// run expected in 1970.
 		if cjm.Status.NextExpectedTime != nil {
 			ch <- prometheus.MustNewConstMetric(c.nextExpected, prometheus.GaugeValue, tsValue(cjm.Status.NextExpectedTime), labels...)
 		}
@@ -108,7 +116,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(c.missedRuns, prometheus.GaugeValue, float64(cjm.Status.MissedRuns), labels...)
 		ch <- prometheus.MustNewConstMetric(c.drift, prometheus.GaugeValue, float64(cjm.Status.ScheduleDriftSeconds), labels...)
 
-		for _, rec := range cjm.Status.RecentExecutions {
+		for _, rec := range history.Finished(cjm.Status.RecentExecutions) {
 			if rec.DurationSeconds != nil {
 				ch <- prometheus.MustNewConstMetric(c.lastDuration, prometheus.GaugeValue, float64(*rec.DurationSeconds), labels...)
 				break

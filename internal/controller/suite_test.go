@@ -9,33 +9,31 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	batchv1 "k8s.io/api/batch/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
-	clocktesting "k8s.io/utils/clock/testing"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
-	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	monitoringv1alpha1 "github.com/dmazhukov/cronguard/api/v1alpha1"
+	"github.com/dmazhukov/cronguard/internal/metrics"
 )
 
 var (
-	testEnv   *envtest.Environment
+	ctx    context.Context
+	scheme = runtime.NewScheme()
+	// k8sClient talks to a real API server. A manager runs against it with the
+	// reconciler set up as in cmd/main.go, on the real clock.
 	k8sClient client.Client
-	ctx       context.Context
-	cancel    context.CancelFunc
-	scheme    *runtime.Scheme
-	testClock *clocktesting.FakePassiveClock
 )
 
 func TestControllers(t *testing.T) {
@@ -44,66 +42,38 @@ func TestControllers(t *testing.T) {
 }
 
 var _ = BeforeSuite(func() {
-	logf.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
+	ctrl.SetLogger(zap.New(zap.WriteTo(GinkgoWriter), zap.UseDevMode(true)))
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(monitoringv1alpha1.AddToScheme(scheme))
+	metrics.MustRegister(ctrlmetrics.Registry)
 
+	var cancel context.CancelFunc
 	ctx, cancel = context.WithCancel(context.Background())
-
-	testEnv = &envtest.Environment{
+	testEnv := &envtest.Environment{
 		CRDDirectoryPaths:     []string{filepath.Join("..", "..", "config", "crd", "bases")},
 		ErrorIfCRDPathMissing: true,
 	}
-
-	scheme = runtime.NewScheme()
-	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
-	utilruntime.Must(batchv1.AddToScheme(scheme))
-	utilruntime.Must(monitoringv1alpha1.AddToScheme(scheme))
-
-	var err error
-	restCfg, err := testEnv.Start()
+	config, err := testEnv.Start()
 	Expect(err).NotTo(HaveOccurred())
-	Expect(restCfg).NotTo(BeNil())
+	DeferCleanup(func() {
+		cancel()
+		Expect(testEnv.Stop()).To(Succeed())
+	})
 
-	k8sClient, err = client.New(restCfg, client.Options{Scheme: scheme})
+	k8sClient, err = client.New(config, client.Options{Scheme: scheme})
 	Expect(err).NotTo(HaveOccurred())
-
-	mgr, err := ctrl.NewManager(restCfg, ctrl.Options{
-		Scheme:         scheme,
-		LeaderElection: false,
+	mgr, err := ctrl.NewManager(config, ctrl.Options{
+		Scheme:  scheme,
+		Metrics: metricsserver.Options{BindAddress: "0"}, // port 8080 may be taken
 	})
 	Expect(err).NotTo(HaveOccurred())
-
-	testClock = clocktesting.NewFakePassiveClock(time.Now())
-
-	reconciler := &CronJobMonitorReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		Clock:  testClock,
-		// SA1019 deferred: see cmd/main.go for rationale.
-		Recorder: mgr.GetEventRecorderFor("cronguard"), //nolint:staticcheck
-	}
-	Expect(reconciler.SetupWithManager(mgr)).To(Succeed())
-
+	Expect((&CronJobMonitorReconciler{
+		Client:                  mgr.GetClient(),
+		Recorder:                mgr.GetEventRecorder("cronguard"),
+		MaxConcurrentReconciles: 3,
+	}).SetupWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()
 		Expect(mgr.Start(ctx)).To(Succeed())
 	}()
-
-	// Let caches sync.
-	Eventually(func() bool {
-		return mgr.GetCache().WaitForCacheSync(ctx)
-	}, 10*time.Second, 100*time.Millisecond).Should(BeTrue())
-})
-
-// Several specs move the shared fake clock hours ahead to accumulate missed
-// runs and never move it back, so every later spec used to inherit a clock
-// that depended on which specs ran before it. Reset it for each spec.
-var _ = BeforeEach(func() {
-	if testClock != nil {
-		testClock.SetTime(time.Now())
-	}
-})
-
-var _ = AfterSuite(func() {
-	cancel()
-	Expect(testEnv.Stop()).To(Succeed())
 })
