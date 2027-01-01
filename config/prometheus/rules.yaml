@@ -1,3 +1,4 @@
+# Generated from charts/cronguard/templates/prometheusrule.yaml: make sync-rules.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -12,91 +13,78 @@ spec:
       interval: 30s
       rules:
         - alert: CronGuardScheduleMissed
-          expr: cronguard_condition{type="ScheduleHealthy"} == 0
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="ScheduleHealthy"}[3m]) == 0)
           for: 5m
           labels:
             severity: warning
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} has missed runs"
-            description: "ScheduleHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}. The schedule SLO has been breached for at least 5 minutes."
+            description: "ScheduleHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/schedule-missed.md"
-
         - alert: CronGuardConsecutiveFailures
-          expr: cronguard_condition{type="ExecutionHealthy"} == 0
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="ExecutionHealthy"}[3m]) == 0)
           for: 5m
           labels:
             severity: warning
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} has consecutive failures"
-            description: "ExecutionHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}. Job has been failing repeatedly."
+            description: "ExecutionHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/consecutive-failures.md"
-
         - alert: CronGuardDurationExceeded
-          expr: cronguard_condition{type="DurationHealthy"} == 0
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="DurationHealthy"}[3m]) == 0)
           for: 1m
           labels:
             severity: info
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} duration SLO breached"
-            description: "DurationHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}. Last run exceeded its duration budget."
+            description: "DurationHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/duration-exceeded.md"
-
         - alert: CronGuardNotReady
-          expr: cronguard_condition{type="Ready"} == 0
+          expr: |
+            min by (cluster, namespace, exported_namespace, name, cronjob, type) (
+              last_over_time(cronguard_condition{type="Ready",reason!~"ScheduleMissed|ConsecutiveFailures|DurationExceeded|CronJobSuspended"}[3m]) == 0
+            )
           for: 10m
           labels:
             severity: critical
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} is not Ready"
-            description: "Ready condition is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}. One or more SLO checks are failing for at least 10 minutes."
+            description: "Ready is False for CronJob {{ $labels.cronjob }} for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n {{ if $labels.exported_namespace }}{{ $labels.exported_namespace }}{{ else }}{{ $labels.namespace }}{{ end }} {{ $labels.name }} for the reason and message."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/not-ready.md"
-
         - alert: CronGuardMissedRunsBurnFast
-          # Two-window fast burn: > 1 missed/min over 5min AND > 6 missed/hour
-          # over 1h — catches sudden onset of missed runs without false positives
-          # from a single isolated miss.
           expr: |
-            (rate(cronguard_missed_runs_total[5m]) * 60) > 1
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[5m])) * 60) > 1
             and
-            (rate(cronguard_missed_runs_total[1h]) * 3600) > 6
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[1h])) * 3600) > 6
           for: 2m
           labels:
             severity: warning
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} burning fast"
-            description: "Schedule SLO error budget consumed at >14× normal rate (≥1 missed/min over 5min and ≥6 missed/hour over 1h). Investigate the scheduler or controller-manager."
+            description: "Missed runs counted for this monitor: more than 1 per minute over the last 5 minutes and more than 6 over the last hour."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/burn-rate-missed-runs.md"
-
         - alert: CronGuardMissedRunsBurnSlow
-          # Slow burn: sustained low-rate missed runs over 1h-6h windows.
-          # Signal-only, severity info — for trend awareness, not paging.
           expr: |
-            (rate(cronguard_missed_runs_total[1h]) * 3600) > 1
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[1h])) * 3600) > 1
             and
-            (rate(cronguard_missed_runs_total[6h]) * 21600) > 3
+            (sum by (cluster, namespace, exported_namespace, name) (rate(cronguard_missed_runs_total[6h])) * 21600) > 3
           for: 15m
           labels:
             severity: info
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} burning slow"
-            description: "Schedule SLO error budget consumed at >2× normal rate (≥1 missed/hour over 1h and ≥3 missed/6h over 6h). Watch the trend; consider tightening the schedule or the workload's runtime."
+            description: "Missed runs counted for this monitor: more than 1 per hour over the last hour and more than 3 over the last 6 hours. Watch the trend."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/burn-rate-missed-runs.md"
-
     - name: cronguard.platform
       interval: 30s
       rules:
         - alert: CronGuardOperatorDown
-          # `absent()` fires when no `cronguard_build_info` series is being
-          # scraped — i.e., no CronGuard operator is exporting metrics at
-          # all. Independent of the user's Prometheus job naming, which
-          # made the previous `up{job=~"...controller-manager-metrics.*"}`
-          # matcher silently never-fire on non-default scrape configs.
           expr: absent(cronguard_build_info) == 1
           for: 2m
           labels:
@@ -104,5 +92,5 @@ spec:
             component: cronguard
           annotations:
             summary: "CronGuard operator is down"
-            description: "Prometheus has not seen the cronguard_build_info series for at least 2 minutes. The operator is crashlooping, unscheduled, or unreachable."
+            description: "Prometheus has not seen any cronguard_build_info series for at least 2m. The operator is crashlooping, unscheduled, scaled to 0, without a leader, unreachable, or failing to serve /metrics."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/operator-down.md"

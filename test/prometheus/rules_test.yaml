@@ -1,0 +1,234 @@
+# promtool unit tests for the default alerts; run.sh renders them next to this
+# file as rules.yaml. Every firing alert is checked with its annotations.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 30s
+
+tests:
+  - name: NotReady pages for any reason no narrower alert covers
+    interval: 30s
+    input_series:
+      - series: 'cronguard_condition{namespace="a",name="missing",cronjob="j",type="Ready",reason="CronJobNotFound"}'
+        values: '0x60'
+      # The rule excludes the axis reasons, so a reason added later pages too.
+      - series: 'cronguard_condition{namespace="a",name="future",cronjob="j",type="Ready",reason="SomeLaterReason"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="missed",cronjob="j",type="Ready",reason="ScheduleMissed"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="failing",cronjob="j",type="Ready",reason="ConsecutiveFailures"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="slow",cronjob="j",type="Ready",reason="DurationExceeded"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="paused",cronjob="j",type="Ready",reason="CronJobSuspended"}'
+        values: '0x60'
+      # enforcedNamespaceLabel: the monitor's namespace is the exported one.
+      - series: 'cronguard_condition{namespace="operator",exported_namespace="b",name="enforced",cronjob="j",type="Ready",reason="CronJobNotFound"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 9m30s
+        alertname: CronGuardNotReady
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: CronGuardNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, component: cronguard, namespace: a, name: missing, cronjob: j, type: Ready}
+            exp_annotations:
+              summary: "CronJobMonitor a/missing is not Ready"
+              description: "Ready is False for CronJob j for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n a missing for the reason and message."
+              runbook_url: &not-ready "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/not-ready.md"
+          - exp_labels: {severity: critical, component: cronguard, namespace: a, name: future, cronjob: j, type: Ready}
+            exp_annotations:
+              summary: "CronJobMonitor a/future is not Ready"
+              description: "Ready is False for CronJob j for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n a future for the reason and message."
+              runbook_url: *not-ready
+          - exp_labels: {severity: critical, component: cronguard, namespace: operator, exported_namespace: b, name: enforced, cronjob: j, type: Ready}
+            exp_annotations:
+              summary: "CronJobMonitor operator/enforced is not Ready"
+              description: "Ready is False for CronJob j for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n b enforced for the reason and message."
+              runbook_url: *not-ready
+
+  # Unknown (-1) until 9m30s, then False with a reason that changes at 15m:
+  # for: runs from 10m, held back by neither.
+  - name: NotReady times a False from its first sample, across reasons
+    interval: 30s
+    input_series:
+      - series: 'cronguard_condition{namespace="a",name="m",cronjob="j",type="Ready",reason="CheckDisabled"}'
+        values: '-1x19 stale'
+      - series: 'cronguard_condition{namespace="a",name="m",cronjob="j",type="Ready",reason="CronJobNotFound"}'
+        values: '_x20 0x9 stale'
+      - series: 'cronguard_condition{namespace="a",name="m",cronjob="j",type="Ready",reason="InvalidSchedule"}'
+        values: '_x30 0x40'
+    alert_rule_test:
+      - eval_time: 19m30s
+        alertname: CronGuardNotReady
+        exp_alerts: []
+      - eval_time: 20m30s
+        alertname: CronGuardNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, component: cronguard, namespace: a, name: m, cronjob: j, type: Ready}
+            exp_annotations:
+              summary: "CronJobMonitor a/m is not Ready"
+              description: "Ready is False for CronJob j for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n a m for the reason and message."
+              runbook_url: *not-ready
+
+  # The pod, and with it the pod label, is replaced while the alerts are
+  # pending: no series at 3m30s and 4m. Recovered at 10m30s: the last False
+  # counts until it is 3m old. cluster is what tells the monitors of two
+  # clusters apart in a central ruler; only prod is broken.
+  - name: condition alerts survive a pod replacement and keep the cluster
+    interval: 30s
+    input_series:
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="ScheduleHealthy",reason="ScheduleMissed",pod="old"}'
+        values: '0x6 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="ScheduleHealthy",reason="ScheduleMissed",pod="new"}'
+        values: '_x9 0x11 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="ExecutionHealthy",reason="ConsecutiveFailures",pod="old"}'
+        values: '0x6 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="ExecutionHealthy",reason="ConsecutiveFailures",pod="new"}'
+        values: '_x9 0x11 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="DurationHealthy",reason="DurationExceeded",pod="old"}'
+        values: '0x6 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="DurationHealthy",reason="DurationExceeded",pod="new"}'
+        values: '_x9 0x11 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="Ready",reason="CronJobNotFound",pod="old"}'
+        values: '0x6 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="Ready",reason="CronJobNotFound",pod="new"}'
+        values: '_x9 0x11 stale'
+      - series: 'cronguard_condition{cluster="staging",namespace="a",exported_namespace="a",name="m",cronjob="j",type="ScheduleHealthy",reason="OnSchedule",pod="old"}'
+        values: '1x40'
+      - series: 'cronguard_condition{cluster="staging",namespace="a",exported_namespace="a",name="m",cronjob="j",type="DurationHealthy",reason="CheckDisabled",pod="old"}'
+        values: '-1x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CronGuardDurationExceeded
+        exp_alerts: &duration
+          - exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: m, cronjob: j, type: DurationHealthy, reason: DurationExceeded}
+            exp_annotations:
+              summary: "CronJobMonitor a/m duration SLO breached"
+              description: "DurationHealthy is False for CronJob j: DurationExceeded."
+              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/duration-exceeded.md"
+      - eval_time: 5m
+        alertname: CronGuardDurationExceeded
+        exp_alerts: *duration
+      - eval_time: 6m
+        alertname: CronGuardScheduleMissed
+        exp_alerts: &missed
+          - exp_labels: {severity: warning, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: m, cronjob: j, type: ScheduleHealthy, reason: ScheduleMissed}
+            exp_annotations:
+              summary: "CronJobMonitor a/m has missed runs"
+              description: "ScheduleHealthy is False for CronJob j: ScheduleMissed."
+              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/schedule-missed.md"
+      - eval_time: 6m
+        alertname: CronGuardConsecutiveFailures
+        exp_alerts:
+          - exp_labels: {severity: warning, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: m, cronjob: j, type: ExecutionHealthy, reason: ConsecutiveFailures}
+            exp_annotations:
+              summary: "CronJobMonitor a/m has consecutive failures"
+              description: "ExecutionHealthy is False for CronJob j: ConsecutiveFailures."
+              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/consecutive-failures.md"
+      - eval_time: 11m
+        alertname: CronGuardNotReady
+        exp_alerts:
+          - exp_labels: {severity: critical, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: m, cronjob: j, type: Ready}
+            exp_annotations:
+              summary: "CronJobMonitor a/m is not Ready"
+              description: "Ready is False for CronJob j for a reason no narrower CronGuard alert covers. Run kubectl describe cronjobmonitor -n a m for the reason and message."
+              runbook_url: *not-ready
+      - eval_time: 12m30s
+        alertname: CronGuardScheduleMissed
+        exp_alerts: *missed
+      - eval_time: 14m
+        alertname: CronGuardScheduleMissed
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: CronGuardNotReady
+        exp_alerts: []
+
+  # Scraped 1ms off the evaluation grid, as a real scrape is: on it a sample
+  # sits on both edges of a window, which Prometheus 2 and 3 count differently.
+  # Every run is missed; half-hourly's pod is replaced at 7h. seven-at-once and
+  # five-at-once are counted at 7h, minutely misses one a minute for the first 45.
+  - name: burn-rate alerts
+    interval: 29s999ms
+    input_series:
+      - series: 'cronguard_missed_runs_total{cluster="prod",namespace="a",exported_namespace="a",name="half-hourly",pod="old"}'
+        values: '0x59 1x59 2x59 3x59 4x59 5x59 6x59 7x59 8x59 9x59 10x59 11x59 12x59 13x59 stale'
+      - series: 'cronguard_missed_runs_total{cluster="prod",namespace="a",exported_namespace="a",name="half-hourly",pod="new"}'
+        values: '_x842 0x1 1x55 2x59 3x59 4x59'
+      - series: 'cronguard_missed_runs_total{cluster="staging",namespace="a",name="half-hourly",pod="old"}'
+        values: '0x1000'
+      - series: 'cronguard_missed_runs_total{namespace="a",name="hourly",pod="old"}'
+        values: '0x119 1x119 2x119 3x119 4x119 5x119 6x119 7x160'
+      # A backlog the series is born with is no increase to rate().
+      - series: 'cronguard_missed_runs_total{namespace="a",name="born-with-seven",pod="new"}'
+        values: '_x839 7x160'
+      - series: 'cronguard_missed_runs_total{namespace="a",name="three-hourly",pod="old"}'
+        values: '0x119 1x359 2x359 3x359'
+      - series: 'cronguard_missed_runs_total{cluster="prod",namespace="a",exported_namespace="a",name="seven-at-once",pod="old"}'
+        values: '0x839 7x160'
+      - series: 'cronguard_missed_runs_total{cluster="prod",namespace="a",name="five-at-once",pod="old"}'
+        values: '0x839 5x160'
+      - series: 'cronguard_missed_runs_total{namespace="a",name="minutely",pod="old"}'
+        values: '0x1 1x1 2x1 3x1 4x1 5x1 6x1 7x1 8x1 9x1 10x1 11x1 12x1 13x1 14x1 15x1 16x1 17x1 18x1 19x1 20x1 21x1 22x1 23x1 24x1 25x1 26x1 27x1 28x1 29x1 30x1 31x1 32x1 33x1 34x1 35x1 36x1 37x1 38x1 39x1 40x1 41x1 42x1 43x1 44x1 45x900'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CronGuardMissedRunsBurnFast
+        exp_alerts: []
+      - eval_time: 7h3m
+        alertname: CronGuardMissedRunsBurnFast
+        exp_alerts:
+          - exp_labels: {severity: warning, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: seven-at-once}
+            exp_annotations:
+              summary: "CronJobMonitor a/seven-at-once burning fast"
+              description: "Missed runs counted for this monitor: more than 1 per minute over the last 5 minutes and more than 6 over the last hour."
+              runbook_url: &burn "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/burn-rate-missed-runs.md"
+      - eval_time: 7h10m
+        alertname: CronGuardMissedRunsBurnFast
+        exp_alerts: []
+      - eval_time: 7h13m
+        alertname: CronGuardMissedRunsBurnSlow
+        exp_alerts:
+          - &half-hourly
+            exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: half-hourly}
+            exp_annotations:
+              summary: "CronJobMonitor a/half-hourly burning slow"
+              description: &slow "Missed runs counted for this monitor: more than 1 per hour over the last hour and more than 3 over the last 6 hours. Watch the trend."
+              runbook_url: *burn
+      - eval_time: 7h20m
+        alertname: CronGuardMissedRunsBurnSlow
+        exp_alerts:
+          - *half-hourly
+          - exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: seven-at-once}
+            exp_annotations:
+              summary: "CronJobMonitor a/seven-at-once burning slow"
+              description: *slow
+              runbook_url: *burn
+          - exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, name: five-at-once}
+            exp_annotations:
+              summary: "CronJobMonitor a/five-at-once burning slow"
+              description: *slow
+              runbook_url: *burn
+          - exp_labels: {severity: info, component: cronguard, namespace: a, name: hourly}
+            exp_annotations:
+              summary: "CronJobMonitor a/hourly burning slow"
+              description: *slow
+              runbook_url: *burn
+
+  - name: OperatorDown fires once no build_info is scraped
+    interval: 30s
+    input_series:
+      - series: 'cronguard_build_info{version="v1"}'
+        values: '1x10 stale'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CronGuardOperatorDown
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: CronGuardOperatorDown
+        exp_alerts:
+          - exp_labels: {severity: critical, component: cronguard}
+            exp_annotations:
+              summary: "CronGuard operator is down"
+              description: "Prometheus has not seen any cronguard_build_info series for at least 2m. The operator is crashlooping, unscheduled, scaled to 0, without a leader, unreachable, or failing to serve /metrics."
+              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/operator-down.md"
