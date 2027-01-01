@@ -2,8 +2,7 @@
 # with a monitor of the same name plus "-mon". All run as non-root busybox so
 # they also pass under a restricted Pod Security admission.
 ---
-# Missed runs: the CronJob fires once a year, the monitor expects every
-# minute. Guarantees cronguard_missed_runs_total gets a series within minutes.
+# Missed runs: the CronJob fires once a year, the monitor expects every minute.
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: e2e-missed}
@@ -31,9 +30,8 @@ spec:
   gracePeriodSeconds: 0
   alertAfterMissedRuns: 1
 ---
-# A Job that is seen running and then fails. Kubernetes never sets
-# completionTime on a failed Job; this is the path that used to leave the
-# record Running forever. The sleep makes sure the operator sees it start.
+# A Job that is seen running and then fails, without a completionTime, as every
+# failed Job. The sleep makes sure the operator sees it start.
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: e2e-fail}
@@ -114,8 +112,8 @@ metadata: {name: e2e-feb30-mon}
 spec:
   cronJobRef: {name: e2e-feb30}
 ---
-# Named time zone: resolves only if the image carries tzdata (it is embedded
-# in the binary; distroless static has none).
+# Named time zone: resolves from the base image's /usr/share/zoneinfo; the
+# time/tzdata copy in the binary is only a fallback.
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: e2e-tz}

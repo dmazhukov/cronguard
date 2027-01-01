@@ -9,20 +9,14 @@ updates:
       time: "07:00"
       timezone: "Europe/Moscow"
     open-pull-requests-limit: 10
-    labels:
-      - "dependencies"
-      - "go"
     commit-message:
       prefix: "chore(deps)"
     groups:
       # Single kubernetes group covers BOTH k8s.io/* and sigs.k8s.io/*
       # (controller-runtime, controller-tools, etc). They MUST move together
       # because controller-runtime's interfaces compose with client-go's
-      # ResourceEventHandlerRegistration et al — bumping K8s ahead of
-      # controller-runtime produces unbuildable code (see PR #17 / #40,
-      # 2026-04-29). The previous split (kubernetes + controller-runtime)
-      # had overlapping patterns and let Dependabot push K8s 0.36 alone,
-      # which couldn't pass CI.
+      # ResourceEventHandlerRegistration et al: bumping K8s ahead of
+      # controller-runtime produces code that does not build.
       kubernetes:
         patterns:
           - "k8s.io/*"
@@ -40,19 +34,12 @@ updates:
       day: "monday"
       time: "07:00"
       timezone: "Europe/Moscow"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "github-actions"
     commit-message:
       prefix: "chore(ci)"
     groups:
-      # init, autobuild, analyze and upload-sarif are one release of one
-      # action pinned at four call sites. Split into separate PRs (as in
-      # #107-#110) the pins disagree and analyze fails in every one of them.
-      codeql:
-        patterns:
-          - "github/codeql-action*"
+      # One pull request for all: with five open, Dependabot silently opens no more.
+      actions:
+        patterns: ["*"]
 
   # Docker (operator image base)
   - package-ecosystem: "docker"
@@ -62,8 +49,5 @@ updates:
       day: "monday"
       time: "07:00"
       timezone: "Europe/Moscow"
-    labels:
-      - "dependencies"
-      - "docker"
     commit-message:
       prefix: "chore(docker)"

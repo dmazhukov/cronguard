@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # CronGuard e2e: kind + helm + sample CJM + metrics scrape.
-# Re-entrant: tears down on exit, cleans up partial state.
 set -euo pipefail
 
 CLUSTER_NAME="${CLUSTER_NAME:-cronguard-e2e}"
-NODE_IMAGE="${NODE_IMAGE:-kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5}"
 IMG="${IMG:-cronguard:e2e}"
 RELEASE_NS="${RELEASE_NS:-cronguard-system}"
 SAMPLE_NS="${SAMPLE_NS:-default}"
@@ -13,9 +11,7 @@ TIMEOUT="${TIMEOUT:-180s}"
 log() { printf '\n=== %s ===\n' "$*" >&2; }
 
 cleanup() {
-  # Accept the original exit code as $1 so chained traps can preserve it
-  # past noisy `|| true` cleanup calls (which would otherwise reset $?).
-  local rc="${1:-$?}"
+  local rc=$?
   if [[ "$rc" -ne 0 ]]; then
     log "FAILURE (exit=$rc) — collecting diagnostics"
     kubectl -n "$RELEASE_NS" get pods -o wide || true
@@ -30,10 +26,10 @@ cleanup() {
   fi
   exit "$rc"
 }
-trap 'cleanup $?' EXIT
+trap cleanup EXIT
 
-log "Creating kind cluster $CLUSTER_NAME ($NODE_IMAGE)"
-kind create cluster --name "$CLUSTER_NAME" --image "$NODE_IMAGE" --wait 60s
+log "Creating kind cluster $CLUSTER_NAME"
+kind create cluster --name "$CLUSTER_NAME" --wait 60s
 
 log "Building image $IMG"
 docker build -t "$IMG" .
@@ -48,14 +44,6 @@ helm install cronguard ./charts/cronguard \
   --set image.tag="${IMG##*:}" \
   --set image.pullPolicy=IfNotPresent \
   --wait --timeout "$TIMEOUT"
-
-# `helm install --wait` returns when Deployment.status.readyReplicas matches
-# spec.replicas, but the nightly run on 2026-04-28 caught a race where it
-# returned with the pod still in ContainerCreating (helm v3.18.4). Belt and
-# suspenders: explicitly wait for Available before doing anything that needs
-# the pod to actually be running, e.g. port-forward.
-log "Waiting for operator deployment Available"
-kubectl -n "$RELEASE_NS" wait --for=condition=Available --timeout=120s deployment/cronguard
 
 log "Operator pods"
 kubectl -n "$RELEASE_NS" get pods
@@ -128,9 +116,7 @@ log "Missed runs accumulate"
 wait_reason e2e-missed-mon ScheduleHealthy ScheduleMissed 180s
 
 # Scrape from inside the cluster, through the metrics Service by its DNS
-# name. This exercises the Service and its named port, which a port-forward
-# to the Deployment bypasses, and it avoids the port-forward flake classes
-# (EndpointSlice lag, stale pod phase) the nightly runs used to hit.
+# name, which a port-forward to the Deployment would bypass.
 METRICS_URL="http://cronguard-metrics.${RELEASE_NS}.svc:8080/metrics"
 scrape() {
   # A pod that runs to completion, then its logs: `kubectl run --rm -i`
@@ -145,9 +131,8 @@ scrape() {
   kubectl -n "$SAMPLE_NS" delete "pod/$pod" --wait=false >/dev/null 2>&1 || true
 }
 
-# Every family the operator can emit. last_duration appears once a Job
-# finished with a completionTime (the sample succeeds every two minutes);
-# missed_runs_total once a miss has been counted.
+# Every family the operator can emit. last_duration appears once a Job has
+# finished.
 REQUIRED=(
   cronguard_last_success_timestamp_seconds
   cronguard_last_failure_timestamp_seconds
@@ -194,6 +179,19 @@ grep -q '^cronguard_next_expected_timestamp_seconds{[^}]*name="e2e-tz-mon"' <<<"
 failures=$(grep '^cronguard_consecutive_failures{[^}]*name="e2e-fail-mon"' <<<"$metrics" | awk '{print $2}')
 if [[ -z "$failures" || "$failures" == "0" ]]; then
   log "cronguard_consecutive_failures for e2e-fail-mon is '${failures}'"
+  exit 1
+fi
+
+log "Of two replicas only the leader exports CronGuard's metrics"
+kubectl -n "$RELEASE_NS" scale deployment/cronguard --replicas=2
+kubectl -n "$RELEASE_NS" rollout status deployment/cronguard --timeout=120s
+exporting=0
+for pod in $(kubectl -n "$RELEASE_NS" get pods -l app.kubernetes.io/name=cronguard -o name); do
+  body=$(kubectl get --raw "/api/v1/namespaces/$RELEASE_NS/pods/${pod#pod/}:8080/proxy/metrics")
+  grep -q '^cronguard_build_info' <<<"$body" && exporting=$((exporting + 1))
+done
+if [[ "$exporting" -ne 1 ]]; then
+  log "$exporting of 2 replicas export cronguard_build_info"
   exit 1
 fi
 

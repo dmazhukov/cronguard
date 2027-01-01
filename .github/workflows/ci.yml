@@ -5,17 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # A repository can go quiet for weeks; a vulnerability disclosure cannot.
-  # govulncheck only ever ran on push and PR, so a CVE published against an
-  # existing dependency stayed invisible until the next commit — which is
-  # exactly how GO-2026-5970 sat undetected in x/text for ten weeks.
-  #
-  # Note the limit of this remedy: GitHub disables scheduled workflows in a
-  # public repository after 60 days with no repository activity, and mails the
-  # admin when it does. So this covers a quiet period of up to 60 days, not an
-  # unbounded one — which is why workflow_dispatch is here too, as the manual
-  # re-arm. Closing the gap properly needs a trigger that does not depend on
-  # repository activity.
+  # Advisories appear without a commit here.
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -28,8 +18,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
   # prometheus-operator schemas for kubeconform, pinned to one commit of the
   # CRD catalog. Without them kubeconform skips every custom resource, so a
   # typo in a ServiceMonitor or PrometheusRule passes.
@@ -40,11 +28,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The Go that builds the image: Dependabot moves it in the Dockerfile, not here.
+      - id: go
+        run: v=$(grep -oPm1 'golang:\K[0-9.]+' Dockerfile) && echo "v=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.27"
-          check-latest: true
-          cache: true
+          go-version: ${{ steps.go.outputs.v }}
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
@@ -54,33 +43,19 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: go
+        run: v=$(grep -oPm1 'golang:\K[0-9.]+' Dockerfile) && echo "v=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.27"
-          check-latest: true
-          cache: true
-      - name: Install envtest
-        run: make envtest
+          go-version: ${{ steps.go.outputs.v }}
       - name: Run tests
         run: make test
-      - name: Upload coverage
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: cover.out
-          fail_ci_if_error: false
 
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.27"
-          check-latest: true
-          cache: true
-      - name: go build
-        run: go build ./...
       - name: docker build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -88,11 +63,8 @@ jobs:
           push: false
           load: true
           tags: cronguard:ci
-      # Image-level CVE scan. govulncheck (separate job) covers the Go
-      # dependency tree only. Trivy adds OS-level scanning of the
-      # distroless layer for any glibc / libssl-style CVEs. Severity
-      # filter set to HIGH/CRITICAL to keep the gate signal-only;
-      # MEDIUM and below produce informational logs that don't fail CI.
+      # govulncheck (separate job) covers the Go code only; this adds the
+      # packages of the distroless base. MEDIUM and below are not shown.
       - name: trivy image scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -107,11 +79,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: go
+        run: v=$(grep -oPm1 'golang:\K[0-9.]+' Dockerfile) && echo "v=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.27"
-          check-latest: true
-          cache: true
+          go-version: ${{ steps.go.outputs.v }}
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
@@ -124,13 +96,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install promtool
         run: |
-          PROM_VERSION=2.55.1
+          PROM_VERSION=3.13.7
           curl -fsSL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" | tar -xz
           sudo mv "prometheus-${PROM_VERSION}.linux-amd64/promtool" /usr/local/bin/
-      - name: Validate rules
-        run: |
-          # The file is a PrometheusRule CRD; promtool wants bare RuleGroups.
-          yq eval '.spec' config/prometheus/rules.yaml | promtool check rules /dev/stdin
+      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
+        with:
+          version: v4.2.4
+      - name: Check and unit-test both copies of the alert rules
+        run: test/prometheus/run.sh
       - name: Install kustomize and kubeconform
         run: |
           KUSTOMIZE_VERSION=v5.8.1
@@ -166,11 +139,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: go
+        run: v=$(grep -oPm1 'golang:\K[0-9.]+' Dockerfile) && echo "v=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: "1.27"
-          check-latest: true
-          cache: true
+          go-version: ${{ steps.go.outputs.v }}
       - name: Regenerate
         run: make manifests generate
       - name: Diff
@@ -179,18 +152,13 @@ jobs:
             echo "::error::Generated files are stale. Run 'make manifests generate' locally and commit the result."
             exit 1
           fi
-      # The chart ships its own copy of the CRD because Helm installs CRDs from
-      # crds/ rather than templates/. That copy is hand-synced and was covered
-      # by no gate at all: the diff above looks only at config/. A stale chart
-      # copy ships green and users installing via Helm get a schema that does
-      # not match the operator's Go types.
+      # Helm installs the CRD from the chart's own copy, which the diff above
+      # does not cover.
       - name: CRD copies in sync
         run: make verify-crd-sync
 
-  # Phase 2 spec §6 acceptance criteria: helm lint + kubeconform on all
-  # rendering combinations of the chart. Catches templating errors (typos
-  # in {{ .Values.x }}, missing keys, indent regressions) before they reach
-  # users.
+  # Catches templating errors (typos in {{ .Values.x }}, missing keys, indent
+  # regressions) before they reach users.
   chart-lint:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -248,17 +216,26 @@ jobs:
       # first installed. Render the chart against the values.yaml of every
       # tag that shipped one. A template reading a map those values lack fails
       # the render; no container flag may come out empty, the binary refuses
-      # one.
+      # one. The install notes print an upgrade with --reuse-values that turns
+      # on the PrometheusRule and the ServiceMonitor, so render that as well;
+      # a threshold those values lack must not come out empty either.
       - name: upgrade from every earlier release with --reuse-values
         run: |
           set -euo pipefail
           for tag in $(git tag -l 'v*' --sort=v:refname); do
             git cat-file -e "${tag}:charts/cronguard/values.yaml" 2>/dev/null || continue
-            rm -rf /tmp/reuse && cp -r charts/cronguard /tmp/reuse
+            rm -rf /tmp/reuse && cp -R charts/cronguard /tmp/reuse
             git show "${tag}:charts/cronguard/values.yaml" > /tmp/reuse/values.yaml
             out=$(helm template x /tmp/reuse) || { echo "::error::the chart does not render with the values of $tag"; exit 1; }
             if grep -nE -- '^[[:space:]]*- --[a-z0-9-]+=$' <<<"$out"; then
               echo "::error::an upgrade with --reuse-values from $tag renders an empty flag value"
+              exit 1
+            fi
+            rules=$(helm template x /tmp/reuse --set prometheusRule.enabled=true --set serviceMonitor.enabled=true \
+              --show-only templates/prometheusrule.yaml --show-only templates/servicemonitor.yaml) \
+              || { echo "::error::the chart does not render with the values of $tag and the alerts turned on"; exit 1; }
+            if grep -nE -- '^[[:space:]]*(for|severity):[[:space:]]*$|>[[:space:]]*$' <<<"$rules"; then
+              echo "::error::an upgrade with --reuse-values from $tag renders an empty alert threshold"
               exit 1
             fi
             echo "renders with the values of $tag"
@@ -273,8 +250,9 @@ jobs:
 
   # Backstop for the pre-commit gitleaks hook: hooks are opt-in, can be
   # bypassed with --no-verify, and fork PRs never run them. Scans the commits
-  # of the push or pull request for bare-string secrets (dotenvx keys, cloud
-  # tokens) that detect-private-key does not recognise.
+  # of the push or pull request (only the first 30 of a pull request) for
+  # bare-string secrets (dotenvx keys, cloud tokens) that detect-private-key
+  # does not recognise.
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10

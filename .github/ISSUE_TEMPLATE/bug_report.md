@@ -11,7 +11,7 @@ labels: bug
 ## Environment
 
 - CronGuard version: <!-- `kubectl get deployment -n cronguard-system -o jsonpath='{..image}'` -->
-- Kubernetes version: <!-- `kubectl version --short` -->
+- Kubernetes version: <!-- `kubectl version` -->
 - Cloud provider / distro:
 
 ## What happened
@@ -27,5 +27,5 @@ labels: bug
 ```
 
 ```
-# kubectl logs -n cronguard-system deploy/cronguard-controller-manager
+# kubectl logs -n cronguard-system deploy/cronguard
 ```

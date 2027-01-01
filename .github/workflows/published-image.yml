@@ -1,0 +1,34 @@
+name: Published image
+
+# Scans the image users run, where ci.yml scans the one main would build.
+# Red means: release a patch.
+on:
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/dmazhukov/cronguard:latest
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      # The operator reads zone rules from the image, and no scanner reports a
+      # stale tzdata.
+      - name: tzdata against the current base
+        run: |
+          tzdata() {
+            trivy image --quiet --list-all-pkgs --format json "$1" |
+              jq -er '.Results[].Packages[]? | select(.Name == "tzdata").Version'
+          }
+          released=$(tzdata ghcr.io/dmazhukov/cronguard:latest)
+          current=$(tzdata gcr.io/distroless/static:nonroot)
+          [ "$released" = "$current" ] || { echo "::error::tzdata $released in the release, $current in the base"; exit 1; }
