@@ -29,7 +29,8 @@ serviceAccount:
 # one reconciler is active at a time.
 replicaCount: 1
 
-# Restrict the operator to a single namespace. Empty means cluster-wide watch.
+# Restrict the operator to a single namespace, which must already exist: the
+# RoleBinding goes there. Empty means cluster-wide watch.
 namespace: ""
 
 leaderElection:
@@ -63,6 +64,9 @@ serviceMonitor:
   enabled: false
   namespace: ""
   labels: {}
+  # Keep it under 3m: the condition alerts look back 3m, and with a longer
+  # interval CronGuardScheduleMissed, CronGuardConsecutiveFailures and
+  # CronGuardNotReady never fire.
   interval: 30s
   scrapeTimeout: 10s
   # The ServiceMonitor puts the monitor's namespace label back itself (see
@@ -87,20 +91,32 @@ prometheusRule:
     durationExceeded:
       for: 1m
       severity: info
+    # Ready=False for reasons the three alerts above do not cover (a missing
+    # CronJob, a schedule or time zone that cannot be evaluated). A suspended
+    # CronJob does not page.
     notReady:
       for: 10m
       severity: critical
     operatorDown:
       for: 2m
       severity: critical
+    # The burn-rate thresholds count missed runs per monitor, the same values
+    # for every monitor; they are not a fraction of the runs a schedule
+    # expects. At a 30s scrape interval the fast alert fires on seven misses
+    # counted at once, not on a live streak, which adds at most one a minute;
+    # at a shorter interval a * * * * * job missing every run can hold it too.
+    # The slow one keeps firing for a job every 30 minutes or more often that
+    # keeps missing, flaps for an hourly one and never fires for one every
+    # three hours or less often.
+    # docs/runbooks/burn-rate-missed-runs.md has the details and how to tune.
     missedRunsBurnFast:
       fastRate: 1     # > N missed runs/min over 5m
-      slowRate: 6     # AND > N missed runs/hour over 1h
+      slowRate: 6     # AND > N missed runs over the last 1h
       for: 2m
       severity: warning
     missedRunsBurnSlow:
-      fastRate: 1     # > N missed runs/hour over 1h
-      slowRate: 3     # AND > N missed runs over 6h
+      fastRate: 1     # > N missed runs over the last 1h
+      slowRate: 3     # AND > N missed runs over the last 6h
       for: 15m
       severity: info
 
@@ -147,7 +163,7 @@ topologySpreadConstraints: []
 podDisruptionBudget:
   enabled: false
   minAvailable: 1
-  # maxUnavailable: 1   # mutually exclusive with minAvailable
+  # maxUnavailable: 1   # when set, replaces minAvailable
 
 # NetworkPolicy for the operator pod, ingress only. /metrics is plain HTTP
 # with no authentication, so on a CNI that enforces NetworkPolicy this is what

@@ -1,17 +1,10 @@
-{{- $fullname := include "cronguard.fullname" . }}
-CronGuard {{ .Chart.AppVersion }} is now installed.
+CronGuard {{ .Chart.AppVersion }} watches {{ with .Values.namespace }}the namespace {{ . }}{{ else }}every namespace{{ end }}.
 
-  Release name:  {{ .Release.Name }}
-  Namespace:     {{ .Release.Namespace }}
-  Watch scope:   {{ if .Values.namespace }}{{ .Values.namespace }} (single){{ else }}cluster-wide{{ end }}
-  Replicas:      {{ .Values.replicaCount }}{{ if .Values.leaderElection.enabled }} (leader-election ON){{ end }}
+Check that it runs:
 
-Verify the operator:
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "cronguard.fullname" . }}
 
-  kubectl -n {{ .Release.Namespace }} get deploy {{ $fullname }}
-  kubectl -n {{ .Release.Namespace }} logs deploy/{{ $fullname }} -c manager
-
-Apply a sample CronJobMonitor (after applying or having a CronJob):
+Create a monitor in the namespace of the CronJob it watches:
 
   apiVersion: monitoring.cronguard.io/v1alpha1
   kind: CronJobMonitor
@@ -20,44 +13,32 @@ Apply a sample CronJobMonitor (after applying or having a CronJob):
   spec:
     cronJobRef:
       name: my-cronjob
-    schedule: "0 2 * * *"
-    maxConsecutiveFailures: 2
-    alertAfterMissedRuns: 2
+    maxDurationSeconds: 1800    # without it READY never becomes True
 
-Then watch its status:
-
-  kubectl get cronjobmonitor
-  kubectl describe cronjobmonitor my-job
-
-Metrics endpoint:
-
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ $fullname }}-metrics {{ .Values.metrics.port }}:{{ .Values.metrics.port }}
-{{- if dig "secure" false (.Values.metrics | default dict) }}
-  curl -sk https://localhost:{{ .Values.metrics.port }}/metrics | grep cronguard_
-{{- else }}
-  curl localhost:{{ .Values.metrics.port }}/metrics | grep cronguard_
-{{- end }}
-
-{{- if .Values.serviceMonitor.enabled }}
-
-ServiceMonitor enabled — Prometheus operator users should see scraping kick in within ~30s.
-{{- end }}
+`kubectl get cronjobmonitor` shows READY True after the first successful run.
 {{- if not .Values.prometheusRule.enabled }}
 
-To ship the seven default CronGuard alerts as a PrometheusRule, reinstall with --set prometheusRule.enabled=true (requires prometheus-operator CRDs).
+Turn on the alerts (needs the prometheus-operator CRDs){{ if not .Values.serviceMonitor.enabled }}; drop serviceMonitor.enabled if
+Prometheus already scrapes the operator{{ end }}:
+
+  helm upgrade {{ .Release.Name }} oci://ghcr.io/dmazhukov/charts/cronguard --version {{ .Chart.Version }} \
+    -n {{ .Release.Namespace }} --reuse-values \
+    --set prometheusRule.enabled=true{{ if not .Values.serviceMonitor.enabled }} --set serviceMonitor.enabled=true{{ end }}
+{{- else if not .Values.serviceMonitor.enabled }}
+
+WARNING: the alerts are on and serviceMonitor.enabled is off. Unless Prometheus scrapes the
+operator another way, CronGuardOperatorDown fires and the other alerts have no data.
 {{- end }}
+{{- if and .Values.namespace .Values.leaderElection.enabled }}
 
-Runbooks (six for the seven alerts; the two burn-rate alerts share one):
+Install no other CronGuard release into {{ .Release.Namespace }}: releases in one namespace share
+a leader-election Lease, so only one of them works.
+{{- end }}
+{{- if .Release.IsUpgrade }}
 
-  https://github.com/dmazhukov/cronguard/tree/main/docs/runbooks
-
-CRD upgrade between chart versions (Helm 3 and 4 ignore crds/ on `helm upgrade` by design):
+Helm does not upgrade the CRD. Apply it yourself:
 
   kubectl apply -f https://raw.githubusercontent.com/dmazhukov/cronguard/v{{ .Chart.AppVersion }}/charts/cronguard/crds/cronjobmonitors.yaml
-{{- if and (gt (int .Values.replicaCount) 1) (not .Values.serviceMonitor.enabled) }}
-
-NOTE: replicaCount > 1 is set without the chart's ServiceMonitor. Both replicas serve
-/metrics with identical labels, so a scrape config that targets the Service will see
-doubled gauges. Keep only pods labelled cronguard.io/role=leader (the ServiceMonitor
-does this via a relabeling), or accept the doubling.
 {{- end }}
+
+Docs: https://github.com/dmazhukov/cronguard
