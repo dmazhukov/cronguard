@@ -8,11 +8,8 @@ metadata:
   name: controller-manager-metrics-service
   namespace: system
 spec:
-  # Named for what it is, not for a scheme: the manager serves /metrics over
-  # plain HTTP unless started with --metrics-secure, and never with an
-  # authn/authz filter, so a port named "https" made every ServiceMonitor
-  # written against these manifests wrong. Limit who can reach it with a
-  # NetworkPolicy (config/network-policy/).
+  # Plain HTTP unless the manager runs with --metrics-secure, and never with
+  # authentication: limit who can reach it with config/network-policy/.
   ports:
   - name: metrics
     port: 8080

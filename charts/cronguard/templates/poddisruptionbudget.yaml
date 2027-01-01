@@ -18,10 +18,10 @@ metadata:
   labels:
     {{- include "cronguard.labels" . | nindent 4 }}
 spec:
-  {{- if $pdb.minAvailable }}
-  minAvailable: {{ $pdb.minAvailable }}
-  {{- else if $pdb.maxUnavailable }}
+  {{- if or $pdb.maxUnavailable (eq (toString $pdb.maxUnavailable) "0") }}
   maxUnavailable: {{ $pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ $pdb.minAvailable | default 1 }}
   {{- end }}
   selector:
     matchLabels:

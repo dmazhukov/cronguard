@@ -1,11 +1,4 @@
 {{/*
-Expand the name of the chart.
-*/}}
-{{- define "cronguard.name" -}}
-{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
-{{- end }}
-
-{{/*
 Create a default fully qualified app name.
 */}}
 {{- define "cronguard.fullname" -}}
@@ -42,15 +35,8 @@ app.kubernetes.io/part-of: cronguard
 {{- end }}
 
 {{/*
-Selector labels.
-
-Hardcoded `name: cronguard` (literal) rather than `cronguard.name`
-because selector labels on a Deployment are immutable after creation.
-If a user re-rendered with a different `nameOverride`, the rendered
-selector would change and `helm upgrade` would fail with
-`field is immutable: spec.selector`. Cosmetic label customization
-stays possible via `cronguard.labels` (which still includes the
-`nameOverride`-aware components for non-selector tags).
+Selector labels. They ignore nameOverride: a Deployment's selector is
+immutable, so an upgrade that changed it would fail.
 */}}
 {{- define "cronguard.selectorLabels" -}}
 app.kubernetes.io/name: cronguard
