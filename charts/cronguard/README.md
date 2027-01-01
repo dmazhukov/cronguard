@@ -9,7 +9,7 @@ The operator watches CronJobs and Jobs in the cluster (or a single namespace) an
 ### Via OCI registry (Helm 3.8+)
 
 ```bash
-helm install cronguard oci://ghcr.io/dmazhukov/charts/cronguard --version 0.4.5 \
+helm install cronguard oci://ghcr.io/dmazhukov/charts/cronguard \
   --namespace cronguard-system --create-namespace
 ```
 
@@ -18,7 +18,7 @@ helm install cronguard oci://ghcr.io/dmazhukov/charts/cronguard --version 0.4.5 
 ```bash
 helm repo add cronguard https://dmazhukov.github.io/cronguard/
 helm repo update
-helm install cronguard cronguard/cronguard --version 0.4.5 \
+helm install cronguard cronguard/cronguard \
   --namespace cronguard-system --create-namespace
 ```
 
@@ -29,13 +29,34 @@ helm install cronguard ./charts/cronguard \
   --namespace cronguard-system --create-namespace
 ```
 
+## Monitoring a CronJob
+
+A `CronJobMonitor` goes in the namespace of the CronJob it watches:
+
+```yaml
+apiVersion: monitoring.cronguard.io/v1alpha1
+kind: CronJobMonitor
+metadata:
+  name: nightly-settlement
+  namespace: default
+spec:
+  cronJobRef:
+    name: nightly-settlement   # a CronJob in the same namespace
+  schedule: "0 2 * * *"        # optional; defaults to the CronJob's spec.schedule
+  maxDurationSeconds: 1800     # SLO: finish within 30 minutes
+  maxConsecutiveFailures: 2
+  alertAfterMissedRuns: 2
+```
+
+`kubectl get cronjobmonitor -n default` shows `READY` as `Unknown` until the CronJob has a finished Job to judge. `maxDurationSeconds` is the only setting without a default: leave it out and `DurationHealthy` reports `CheckDisabled`, so `Ready` never becomes `True` and `kubectl wait --for=condition=Ready` never succeeds.
+
 ## Uninstalling
 
 ```bash
 helm uninstall cronguard -n cronguard-system
 ```
 
-The CRD is **not** removed by `helm uninstall` (Helm's design for `crds/`, unchanged in Helm 4). Drop it explicitly when you want to forget the operator:
+The CRD is **not** removed by `helm uninstall`. Drop it explicitly when you want to forget the operator:
 
 ```bash
 kubectl delete crd cronjobmonitors.monitoring.cronguard.io
@@ -70,7 +91,7 @@ kubectl delete crd cronjobmonitors.monitoring.cronguard.io
 | `serviceMonitor.enabled` | boolean | `false` | Render a `ServiceMonitor` for prometheus-operator. |
 | `serviceMonitor.namespace` | string | `""` | Namespace for the `ServiceMonitor`. Empty defaults to release namespace. |
 | `serviceMonitor.labels` | object | `{}` | Extra labels on the `ServiceMonitor`. |
-| `serviceMonitor.interval` | string | `30s` | Scrape interval. |
+| `serviceMonitor.interval` | string | `30s` | Scrape interval. Keep it under 3 minutes: the condition alerts look back that far. |
 | `serviceMonitor.scrapeTimeout` | string | `10s` | Scrape timeout. |
 | `serviceMonitor.honorLabels` | boolean | `false` | Pass through `honorLabels` to scrape config. Not needed for the monitor's `namespace` label: the ServiceMonitor copies it back from `exported_namespace` either way. |
 | `prometheusRule.enabled` | boolean | `false` | Render a `PrometheusRule` with seven default CronGuard alerts (4 SLO-axis + 2 burn-rate + Operator Down). `CronGuardOperatorDown` matches on the release namespace only when `serviceMonitor.enabled` is set, because the namespace label comes from that scrape; without it the alert watches for any CronGuard, so it stays quiet while another installation scraped by the same Prometheus is up. |
@@ -105,8 +126,8 @@ kubectl delete crd cronjobmonitors.monitoring.cronguard.io
 | `affinity` | object | `{}` | Affinity rules. |
 | `topologySpreadConstraints` | list | `[]` | Spread pods across failure domains. Relevant when `replicaCount > 1`. |
 | `podDisruptionBudget.enabled` | boolean | `false` | Render a `PodDisruptionBudget`. Only meaningful when `replicaCount > 1`. |
-| `podDisruptionBudget.minAvailable` | integer | `1` | Minimum available pods (mutually exclusive with `maxUnavailable`). |
-| `podDisruptionBudget.maxUnavailable` | integer | _unset_ | Maximum unavailable pods (mutually exclusive with `minAvailable`). |
+| `podDisruptionBudget.minAvailable` | integer | `1` | Minimum available pods. |
+| `podDisruptionBudget.maxUnavailable` | integer | _unset_ | Maximum unavailable pods. When set, replaces `minAvailable`. |
 | `networkPolicy.enabled` | boolean | `false` | Render an ingress-only `NetworkPolicy` for the operator pod. `/metrics` is plain HTTP without authentication; on a CNI that enforces NetworkPolicy this limits who can read it. The health port stays open for kubelet probes, egress is not restricted. |
 | `networkPolicy.metricsFrom` | list | `[]` | `NetworkPolicyPeer` entries allowed to scrape `/metrics`, e.g. `namespaceSelector.matchLabels."kubernetes.io/metadata.name": monitoring`. Required when enabled: a rule with no peers would admit every source, so the chart refuses to render. |
 | `priorityClassName` | string | `""` | Pod priority class. |
@@ -114,45 +135,45 @@ kubectl delete crd cronjobmonitors.monitoring.cronguard.io
 
 ## Upgrading
 
-`helm upgrade` rolls Deployment, Service, RBAC, and ServiceMonitor templates. The CRD is **not** touched on upgrade — Helm installs CRDs from `crds/` only on `helm install`, in Helm 4 as in Helm 3 (checked with 4.2.3, with and without `--server-side`). To upgrade the schema:
+Helm never upgrades the CRD in `crds/`. Apply it before `helm upgrade`:
 
 ```bash
-kubectl apply -f charts/cronguard/crds/cronjobmonitors.yaml
-helm upgrade cronguard ./charts/cronguard -n cronguard-system
+kubectl apply -f https://github.com/dmazhukov/cronguard/releases/latest/download/monitoring.cronguard.io_cronjobmonitors.yaml
+helm upgrade cronguard oci://ghcr.io/dmazhukov/charts/cronguard -n cronguard-system
 ```
 
-## CRD management notes
-
-The chart ships the CRD in `crds/cronjobmonitors.yaml`. Helm treats `crds/` specially, in Helm 3 and Helm 4 alike: contents are installed once on `helm install` and ignored on `helm upgrade`. If you manage CRDs externally — for example, a separate `kubectl apply` step in your delivery pipeline — install with `helm install --skip-crds`. The `crds.install` value never controlled this and is ignored.
+To manage the CRD yourself, install with `--skip-crds`.
 
 ## Examples
 
 ### Single-namespace install
 
 ```bash
-helm install cronguard ./charts/cronguard \
+helm install cronguard oci://ghcr.io/dmazhukov/charts/cronguard \
   -n cronguard-system --create-namespace \
   --set namespace=production
 ```
 
-The operator only watches CronJobs and Jobs in the `production` namespace.
+The operator watches only the `production` namespace, and its role is bound only there. The namespace must exist before `helm install`. If it is deleted and created again, run `helm upgrade`: the RoleBinding was deleted with it, and without it the operator stops updating the monitors while its pod stays Ready and no alert fires.
+
+Run at most one release per operator namespace: releases in one namespace share a leader-election Lease, whose name is fixed in the binary, so with a second release there (say `--set namespace=staging`, again in `cronguard-system`) only one of the two reconciles, and the other watched namespace goes unmonitored without an error or an alert. Install the second release into a namespace of its own.
 
 ### HA install
 
 ```bash
-helm install cronguard ./charts/cronguard \
+helm install cronguard oci://ghcr.io/dmazhukov/charts/cronguard \
   -n cronguard-system --create-namespace \
   --set replicaCount=2
 ```
 
 Two replicas with leader election (default-on). Only one is active at a time; failover is automatic.
 
-With `replicaCount > 1` AND `serviceMonitor.enabled=true`, the chart's ServiceMonitor adds a `relabelings: keep regex: leader` rule keyed on the `cronguard.io/role` pod label. Only the elected leader pod is scraped — without this, both pods would serve `/metrics` with identical labels and Prometheus would double-count every gauge. The standby pod is patched with `cronguard.io/role: standby` and remains visible in the Service's endpoints (for kubelet liveness/readiness traffic) but excluded from scrape.
+Scrape every pod, as the chart's ServiceMonitor does, not the Service address: only the leader exports CronGuard's metrics, and a standby answers without them.
 
 ### ServiceMonitor enabled
 
 ```bash
-helm install cronguard ./charts/cronguard \
+helm install cronguard oci://ghcr.io/dmazhukov/charts/cronguard \
   -n cronguard-system --create-namespace \
   --set serviceMonitor.enabled=true \
   --set serviceMonitor.labels.release=prometheus
@@ -162,9 +183,11 @@ The `release: prometheus` label is what the kube-prometheus-stack chart selects 
 
 ## PrometheusRule (alerts)
 
-Set `prometheusRule.enabled: true` to ship seven default alerts as a `PrometheusRule` resource. Requires prometheus-operator CRDs in the cluster.
+Set `prometheusRule.enabled: true` to ship seven default alerts as a `PrometheusRule` resource. Requires prometheus-operator CRDs in the cluster. Set `serviceMonitor.enabled: true` with it unless Prometheus already scrapes the operator another way: the alerts read the `cronguard_*` series, and with no scrape `CronGuardOperatorDown` fires and the other six have no data.
 
 ```yaml
+serviceMonitor:
+  enabled: true
 prometheusRule:
   enabled: true
   thresholds:
@@ -173,9 +196,17 @@ prometheusRule:
       severity: warning
 ```
 
+To turn both on for an installed release and keep its chart version (`helm list -n cronguard-system` shows it):
+
+```bash
+helm upgrade cronguard oci://ghcr.io/dmazhukov/charts/cronguard --version <chart version> \
+  -n cronguard-system --reuse-values \
+  --set prometheusRule.enabled=true --set serviceMonitor.enabled=true
+```
+
 Override individual thresholds via `--set prometheusRule.thresholds.scheduleMissed.for=10m`.
 
-The standalone manifest at `config/prometheus/rules.yaml` is the same set of rules without the chart's templating, suitable for users not on Helm.
+[`config/prometheus/rules.yaml`](https://github.com/dmazhukov/cronguard/blob/main/config/prometheus/rules.yaml) is the same set of rules with the default values, generated from this chart for users not on Helm.
 
 ## Compatibility
 

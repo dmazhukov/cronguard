@@ -16,19 +16,8 @@ pre-commit run --all-files   # one-time bulk pass to verify everything is clean
 After `pre-commit install`, the configured hooks run automatically on each
 `git commit`. To bypass (rarely): `git commit --no-verify`.
 
-### What runs
-
-- **trailing-whitespace, end-of-file-fixer, check-yaml, check-added-large-files,
-  check-merge-conflict, check-case-conflict, mixed-line-ending** — generic
-  hygiene from `pre-commit/pre-commit-hooks`.
-- **go-fmt, go-vet, go-mod-tidy** — Go formatting and module hygiene.
-- **golangci-lint-full** — same v2.15.0 config that runs in CI.
-- **helm lint charts/cronguard** — chart sanity, only when `charts/` files change.
-- **promtool check rules** — Prometheus rule validation, only when
-  `config/prometheus/rules.yaml` changes.
-
-The Helm and promtool hooks need `helm`, `yq`, and `promtool` on `$PATH`.
-On macOS: `brew install helm yq prometheus`.
+Hooks: `.pre-commit-config.yaml`. They need `helm`, `yq`, `promtool` and
+`gitleaks` on `$PATH`; on macOS, `brew install helm yq prometheus gitleaks`.
 
 ## Dependency updates
 
@@ -37,9 +26,16 @@ Dependabot opens weekly PRs against `main` every Monday at 07:00 MSK for:
 - Go modules (two groups: `kubernetes` = `k8s.io/*` **and** `sigs.k8s.io/*`
   together, because controller-runtime composes with client-go and moving one
   without the other does not build; `observability` = prometheus + ginkgo/gomega;
-  the long tail ungrouped) — label `dependencies`, `go`
-- GitHub Actions — label `dependencies`, `github-actions`
-- Docker base image (`Dockerfile`) — label `dependencies`, `docker`
+  the long tail ungrouped)
+- GitHub Actions, all in one group
+- Docker base image (`Dockerfile`)
+
+Dependabot does not see versions inside `run:` and `with:`, the Makefile or the
+pre-commit config. Twice a year, after a Go minor release, review what this prints:
+
+```bash
+grep -rnE 'VERSION( \?)?=|version: |@v[0-9.]+$|rev: |CRDs-catalog/' .github/workflows Makefile .pre-commit-config.yaml
+```
 
 Auto-merge can be enabled per-PR via `gh pr merge --rebase --auto` after CI
 passes. Branch protection on `main` requires eight checks — `lint`, `test`,
@@ -49,10 +45,14 @@ cannot merge if it breaks anything. `e2e` and `prometheus-rules` run on every
 PR but are not required.
 
 CI, e2e, CodeQL and Scorecard also run on a schedule against `main`, where a
-new vulnerability or a toolchain change can break them with no PR open. When
-one of them fails on `main`, `.github/workflows/main-failure-issue.yml` opens
+new vulnerability or a toolchain change can break them with no PR open.
+`Published image` scans the latest release every week: red means release a
+patch. When one of them fails, `.github/workflows/main-failure-issue.yml` opens
 an issue labelled `ci-failure` (one per workflow, later failures add comments)
-and closes it on the workflow's next success.
+and closes it on the workflow's next success. GitHub says it disables schedules
+after 60 days without activity; here, with Dependabot pushing branches, they kept
+running through 70 days without a commit on `main`, so after a long pause check
+`gh workflow list --all` and bring back what is off with `gh workflow enable`.
 
 ## Local make targets
 
@@ -60,6 +60,7 @@ and closes it on the workflow's next success.
 make manifests           # regen CRDs/RBAC from kubebuilder markers
 make sync-crd            # copy the regenerated CRD into charts/cronguard/crds/
 make verify-crd-sync     # CI gate: both CRD copies identical
+make sync-rules          # regen config/prometheus/rules.yaml from the chart
 make generate            # regen DeepCopy
 make fmt vet
 make lint                # golangci-lint
@@ -102,8 +103,9 @@ To cut a release:
 1. Update `CHANGELOG.md` (move `Unreleased` to a versioned block).
 2. Bump `charts/cronguard/Chart.yaml` `version` and `appVersion`.
 3. PR with the changelog/version bump.
-4. After merge, tag locally and push:
+4. After merge, tag the commit on `main` (the merge gave it a new SHA) and push:
    ```bash
+   git switch main && git pull --ff-only
    git tag -a v0.X.Y -m "..."
    git push origin v0.X.Y
    ```

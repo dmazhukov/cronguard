@@ -2,30 +2,32 @@
 
 ## Symptom
 
-Alert fires when `up{job=~"cronguard.*"} == 0` for at least 2 minutes — Prometheus has not been able to scrape the CronGuard `/metrics` endpoint.
+Alert fires when Prometheus has had no `cronguard_build_info` series for at least 2 minutes:
 
-User-visible impact: CronGuard is no longer evaluating SLOs. Even if your CronJobs are running fine, no axis condition can update; existing conditions go stale, and a new failure on any monitored CronJob will not be detected until scraping resumes.
+```promql
+absent(cronguard_build_info) == 1
+```
 
-> Resource names below assume the default Helm install (`helm install cronguard ...`) into namespace `cronguard-system`. For the `kubectl apply -f install.yaml` install path, the Deployment is `cronguard-controller-manager` and the Service is `cronguard-controller-manager-metrics-service` — substitute accordingly.
+The chart renders `absent(cronguard_build_info{namespace="<release namespace>"}) == 1` instead when `serviceMonitor.enabled` is set, because that ServiceMonitor is what puts the namespace label on the series. An alert on `up == 0` would stay silent when the operator is scaled to 0: with no target there is no `up` series.
 
-## Why this matters
+The series goes missing whenever no successful scrape of the operator happens: the pod is crashlooping, unscheduled or scaled to 0, the Service has no endpoints, no replica holds the leader-election Lease (a standby exports no CronGuard metrics), or the scrape itself fails (wrong port or scheme, a NetworkPolicy, or `/metrics` answering with an error). A failed scrape marks every series of the target stale, so all of these look the same to the alert.
 
-This is the platform-level alert. Every other CronGuard alert assumes that the operator is up and Prometheus can reach it. While this alert is firing, treat all `cronguard_*` metrics as untrusted — they reflect the last successful scrape, not the current state. Restoring scraping is the priority.
+User-visible impact: no other CronGuard alert can fire until scraping resumes.
+
+> Resource names below assume the default Helm install (`helm install cronguard ...`) into namespace `cronguard-system`. For the `kubectl apply -f install.yaml` install path, the Deployment and the ServiceMonitor of `config/observability` are `cronguard-controller-manager` and the Service is `cronguard-controller-manager-metrics-service` — substitute accordingly.
 
 ## Quick triage (~2 min)
 
 1. Pod status — is the operator even running?
    ```bash
-   kubectl -n cronguard-system get pods -l app.kubernetes.io/name=cronguard \
-     -o custom-columns=NAME:.metadata.name,READY:.status.containerStatuses[*].ready,STATUS:.status.phase,RESTARTS:.status.containerStatuses[*].restartCount,AGE:.metadata.creationTimestamp
+   kubectl -n cronguard-system get pods -l app.kubernetes.io/name=cronguard
    ```
-   Expect `READY=true`, `STATUS=Running`, low restart count.
-2. If not running, why?
+   Expect `1/1`, `Running` and a low restart count. `CrashLoopBackOff`, `OOMKilled`, `ImagePullBackOff` and `Pending` have their entry under [Remediation](#remediation).
+2. If it is `Pending` or cannot pull its image, the events say why:
    ```bash
    kubectl -n cronguard-system describe pod -l app.kubernetes.io/name=cronguard \
      | sed -n '/Events:/,$p'
    ```
-   Look for `OOMKilled`, `CrashLoopBackOff`, `ErrImagePull`, `FailedScheduling`.
 3. Recent logs — panics, fatal errors, missing creds:
    ```bash
    kubectl -n cronguard-system logs deploy/cronguard --tail=200
@@ -37,19 +39,32 @@ This is the platform-level alert. Every other CronGuard alert assumes that the o
      | yq '.spec.ports, .spec.selector'
    kubectl -n cronguard-system get endpoints cronguard-metrics
    ```
-   Endpoints with no addresses means the Service selector is not matching any pod.
-5. Probe the metrics endpoint directly — does the pod itself serve metrics?
+   No addresses: no ready pod matches the Service's selector.
+5. Probe the metrics endpoint directly — does the pod itself serve metrics? Print the status code; `curl -f` would hide the body of an error:
    ```bash
    kubectl -n cronguard-system port-forward svc/cronguard-metrics 8080:8080 &
-   curl -sf http://localhost:8080/metrics | head -20    # default
-   curl -skf https://localhost:8080/metrics | head -20  # operator started with --metrics-secure
+   curl -s -o /tmp/cronguard-metrics.txt -w '%{http_code}\n' http://localhost:8080/metrics    # default
+   curl -sk -o /tmp/cronguard-metrics.txt -w '%{http_code}\n' https://localhost:8080/metrics  # operator started with --metrics-secure
+   grep -m3 '^cronguard_' /tmp/cronguard-metrics.txt || head -5 /tmp/cronguard-metrics.txt
    kill %1
    ```
-   If either prints metrics, the operator is healthy and the problem is between Prometheus and the Service. The one that worked is the scheme to scrape with: a plain-HTTP scrape of an operator running with `--metrics-secure` (`metrics.secure`) gets 400.
-6. ServiceMonitor sanity (Prometheus Operator deployments):
+   - `200` with `cronguard_` lines: the operator is healthy and the problem is between Prometheus and the Service. The scheme that answered is the one to scrape with: a plain-HTTP request to an operator running with `--metrics-secure` (`metrics.secure`) gets `400`.
+   - `200` without `cronguard_` lines: this pod is a standby. The Lease names the leader and the last time (UTC) it renewed:
+     ```bash
+     kubectl -n cronguard-system get lease cronguard.monitoring.cronguard.io \
+       -o jsonpath='{.spec.holderIdentity}{" "}{.spec.renewTime}{"\n"}'
+     ```
+     If that time stands still, no replica leads. Look for `Error retrieving lease lock` in the log, and check the leader-election Role and RoleBinding.
+   - `500` with a body starting `An error has occurred while serving metrics:`: the operator could not collect its metrics. See [/metrics answers 500](#metrics-answers-500).
+6. Ask Prometheus how the scrape went. `up` is 0 when Prometheus reaches the target and the scrape fails, and there is no `up` series at all when there is no target:
+   ```promql
+   up{namespace="cronguard-system", job=~"cronguard.*"}
+   ```
+   The target's `lastError` (Prometheus UI → Status → Targets, or the API call under [ServiceMonitor / scrape config mismatch](#servicemonitor--scrape-config-mismatch)) names the failure, for example `server returned HTTP status 500 Internal Server Error`.
+7. ServiceMonitor sanity (Prometheus Operator deployments):
    ```bash
    kubectl get servicemonitors -A -l app.kubernetes.io/part-of=cronguard
-   kubectl get servicemonitor -n <prom-ns> cronguard -o yaml \
+   kubectl get servicemonitor -n cronguard-system cronguard -o yaml \
      | yq '.spec.selector, .spec.endpoints, .spec.namespaceSelector'
    ```
    Selector labels must match the operator Service's labels; `namespaceSelector` must include `cronguard-system`.
@@ -60,16 +75,17 @@ This is the platform-level alert. Every other CronGuard alert assumes that the o
 - Pod cannot be scheduled (node pool exhausted, PriorityClass evicted, taints).
 - ServiceMonitor / Prometheus scrape config drifted — wrong selector, wrong port, wrong namespace.
 - NetworkPolicy in `cronguard-system` is blocking ingress from the Prometheus namespace.
-- Operator listening on the wrong port (Helm-values drift, e.g., `metrics.port` changed).
 - Scheme mismatch: the operator runs with `--metrics-secure` and the scrape config is still `http`, or the reverse. The chart's ServiceMonitor follows `metrics.secure`; a hand-written scrape config or `config/observability/servicemonitor.yaml` does not.
+- `/metrics` answers `500` because collecting the metrics failed. The pod stays Running and Ready.
 - Prometheus itself is down (rare — usually paged separately, but worth ruling out).
 
 ## Remediation
 
 ### Crashlooping pod
 
+The log of the last crash is in step 3; the exit reason:
+
 ```bash
-kubectl -n cronguard-system logs deploy/cronguard --previous --tail=300
 kubectl -n cronguard-system describe pod -l app.kubernetes.io/name=cronguard \
   | grep -A4 "Last State:"
 ```
@@ -80,26 +96,28 @@ Common patterns:
   ```bash
   kubectl -n cronguard-system rollout restart deploy/cronguard
   ```
-- `OOMKilled` in `Last State` → bump memory limit:
+- `OOMKilled` in `Last State` → raise the memory limit through the chart; after a `kubectl set resources` Helm 4 can refuse the next upgrade with a conflict:
   ```bash
-  kubectl -n cronguard-system set resources deploy/cronguard \
-    --limits=memory=<new-limit> --requests=memory=<new-request>
+  helm upgrade cronguard <chart> -n cronguard-system \
+    --reset-then-reuse-values --set resources.limits.memory=<new-limit>
   ```
-- `ErrImagePull` / `ImagePullBackOff` → fix image tag or pull secret, then restart:
-  ```bash
-  kubectl -n cronguard-system describe pod -l app.kubernetes.io/name=cronguard | grep -A3 ImagePull
-  ```
+- `ErrImagePull` / `ImagePullBackOff` → fix the image tag or the pull secret; the kubelet keeps retrying on its own.
+
+### /metrics answers 500
+
+The metrics server answers `500` for the whole of `/metrics` when gathering any metric fails, so Prometheus gets nothing, marks every CronGuard series stale and this alert fires. A collector that panics ends up here too: client_golang 1.24 and later recover the panic and report it as a gather error, so the process keeps running, the pod stays Ready and the log has no `panic:` line. The error, and for a panic its stack trace (`prometheus collector panic recovered`), is in the response body from step 5.
+
+Save the body, restart the operator and file an issue with it:
+
+```bash
+kubectl -n cronguard-system rollout restart deploy/cronguard
+```
+
+If the `500` returns right after the restart, the failure follows the data it reads, most likely one CronJobMonitor's status; the body names what failed.
 
 ### Pod cannot schedule
 
-```bash
-kubectl -n cronguard-system describe pod -l app.kubernetes.io/name=cronguard \
-  | grep -E "FailedScheduling|insufficient"
-kubectl describe nodes | grep -E "Taints:|Allocatable:" -A1
-kubectl get pdb -n cronguard-system
-```
-
-Scale the node pool, relax the operator's tolerations/affinity, or temporarily lower a competing PDB if it is blocking eviction.
+The `FailedScheduling` event in step 2 names what is missing on each node: scale the node pool, or relax the operator's node selector, tolerations or affinity.
 
 ### ServiceMonitor / scrape config mismatch
 
@@ -115,7 +133,7 @@ helm upgrade cronguard <chart> -n cronguard-system \
 Verify Prometheus actually picked it up (Prometheus UI → Status → Targets, or directly):
 
 ```bash
-kubectl -n <prom-ns> exec -ti prometheus-<sts>-0 -c prometheus -- \
+kubectl -n <prom-ns> exec prometheus-<sts>-0 -c prometheus -- \
   wget -qO- http://localhost:9090/api/v1/targets \
   | jq '.data.activeTargets[] | select(.labels.job | test("cronguard")) | {health, lastError, scrapeUrl}'
 ```
@@ -158,53 +176,6 @@ spec:
 kubectl apply -f scrape-allow.yaml
 ```
 
-### Wrong port
-
-If `port-forward` to the Service worked but `curl` did not return Prometheus exposition, the operator is listening on the wrong port. Check the deployment vs. the Service:
-
-```bash
-kubectl -n cronguard-system get deploy cronguard \
-  -o jsonpath='{.spec.template.spec.containers[*].ports}'
-kubectl -n cronguard-system get svc cronguard-metrics \
-  -o jsonpath='{.spec.ports}'
-```
-
-Both must agree on the metrics port (default `8080`). Re-apply chart values to align:
-
-```bash
-helm upgrade cronguard <chart> -n cronguard-system --reset-then-reuse-values \
-  --set metrics.port=8080
-```
-
 ### Prometheus itself is down
 
 Cross-check with Prometheus's own self-monitoring (`prometheus_build_info`, the Alertmanager `Watchdog` heartbeat). If Prometheus is the problem, escalate to the platform team — this alert is a symptom, not the cause.
-
-## Related signals
-
-- Metrics: `up{job=~"cronguard.*"}`, `cronguard_build_info`.
-- Other CronGuard alerts (`CronGuardScheduleMissed`, etc.) cannot be trusted while this is firing — they will silence themselves once `up == 0` because their expressions evaluate to `no data`, but they will also miss real failures during the outage.
-
-## Appendix
-
-Verify the pod's service account has any cluster-wide RBAC it needs:
-
-```bash
-kubectl auth can-i list cronjobmonitors --as=system:serviceaccount:cronguard-system:cronguard
-kubectl auth can-i watch cronjobs --as=system:serviceaccount:cronguard-system:cronguard
-```
-
-Force a fresh scrape attempt from Prometheus side:
-
-```bash
-kubectl -n <prom-ns> exec -ti prometheus-<sts>-0 -c prometheus -- \
-  wget -qO- http://localhost:9090/api/v1/targets/metadata?match_target='{job=~"cronguard.*"}'
-```
-
-Operator health endpoints (if `--health-probe-bind-address` is enabled):
-
-```bash
-kubectl -n cronguard-system port-forward deploy/cronguard 8081:8081 &
-curl -sf http://localhost:8081/healthz && curl -sf http://localhost:8081/readyz
-kill %1
-```
