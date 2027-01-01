@@ -19,23 +19,13 @@ linters:
     - unconvert
     - unused
   settings:
-    gosec:
-      excludes:
-        - G601   # implicit memory aliasing in for loop (benign pattern in k8s code)
     revive:
       rules:
         - name: exported
           severity: warning
   exclusions:
-    paths:
-      - vendor
-      - testbin
     rules:
       - path: _test\.go
-        linters:
-          - gosec
-          - revive
-      - path: test/
         linters:
           - gosec
           - revive
@@ -44,7 +34,3 @@ formatters:
   enable:
     - gofmt
     - goimports
-  exclusions:
-    paths:
-      - vendor
-      - testbin

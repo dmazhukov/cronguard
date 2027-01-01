@@ -53,7 +53,7 @@ repos:
       # tokens are bare strings, so a real scanner has to back it up. The hook
       # fails closed: a missing binary is a failed check, not a skipped one —
       # a scanner that passes when absent protects nothing. CI runs the same
-      # scan, so a bypassed hook is still caught before merge.
+      # scan, see the gitleaks job in ci.yml.
       - id: gitleaks
         name: gitleaks
         entry: bash -c 'command -v gitleaks >/dev/null || { echo "gitleaks not installed — brew install gitleaks (or pre-commit run --all-files after installing)"; exit 1; }; gitleaks git --staged --redact --verbose'

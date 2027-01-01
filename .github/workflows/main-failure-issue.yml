@@ -4,7 +4,7 @@ name: Main failure issue
 # cron line, so failures on main become an issue; see hack/ci-failure-issue.sh.
 on:
   workflow_run:
-    workflows: [CI, e2e, CodeQL, Scorecard]
+    workflows: [CI, e2e, CodeQL, Scorecard, Published image]
     types: [completed]
 
 permissions: {}

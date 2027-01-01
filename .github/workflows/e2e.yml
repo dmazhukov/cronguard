@@ -6,17 +6,14 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: "0 5 * * *"   # nightly 05:00 UTC
+    - cron: "0 5 * * 1"
 
 permissions:
   contents: read
 
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   e2e:
@@ -25,18 +22,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: "1.27"
-          check-latest: true
-          cache: true
-
       - name: Install kind
         uses: helm/kind-action@1544676c07bb3570fcb70166beaa07c4528fd4aa # v1.15.1
         with:
           install_only: true
-          version: v0.33.0
-          node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
 
       - name: Install helm
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
@@ -44,7 +33,4 @@ jobs:
           version: v4.2.4
 
       - name: Run e2e
-        env:
-          IMG: cronguard:e2e
-          CLUSTER_NAME: cronguard-e2e
         run: bash test/e2e/run-e2e.sh
