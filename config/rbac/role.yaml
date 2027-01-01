@@ -5,13 +5,6 @@ metadata:
   name: manager-role
 rules:
 - apiGroups:
-  - ""
-  resources:
-  - events
-  verbs:
-  - create
-  - patch
-- apiGroups:
   - batch
   resources:
   - cronjobs
@@ -21,26 +14,23 @@ rules:
   - list
   - watch
 - apiGroups:
+  - events.k8s.io
+  resources:
+  - events
+  verbs:
+  - create
+  - patch
+- apiGroups:
   - monitoring.cronguard.io
   resources:
   - cronjobmonitors
   verbs:
   - get
   - list
-  - patch
-  - update
   - watch
-- apiGroups:
-  - monitoring.cronguard.io
-  resources:
-  - cronjobmonitors/finalizers
-  verbs:
-  - update
 - apiGroups:
   - monitoring.cronguard.io
   resources:
   - cronjobmonitors/status
   verbs:
-  - get
-  - patch
   - update

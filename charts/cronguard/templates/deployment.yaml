@@ -54,7 +54,7 @@ spec:
                    predates this value renders it empty, and an empty
                    flag value stops the binary at startup. */}}
             - --max-concurrent-reconciles={{ .Values.maxConcurrentReconciles | default 1 }}
-            {{- if dig "secure" false (.Values.metrics | default dict) }}
+            {{- if .Values.metrics.secure }}
             - --metrics-secure
             {{- end }}
             {{- with .Values.namespace }}
@@ -63,18 +63,10 @@ spec:
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- with .Values.extraEnv }}
           env:
-            - name: POD_NAME
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            - name: POD_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
-            {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
-            {{- end }}
+          {{- end }}
           ports:
             - name: metrics
               containerPort: {{ .Values.metrics.port }}

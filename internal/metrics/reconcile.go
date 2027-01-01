@@ -21,26 +21,16 @@ var ReconcileTotal = prometheus.NewCounterVec(
 )
 
 // ReconcileDurationSeconds observes reconcile latency.
-var ReconcileDurationSeconds = prometheus.NewHistogramVec(
+var ReconcileDurationSeconds = prometheus.NewHistogram(
 	prometheus.HistogramOpts{
 		Name:    "cronguard_reconcile_duration_seconds",
 		Help:    "Reconcile latency",
 		Buckets: prometheus.DefBuckets,
 	},
-	[]string{"namespace", "name"},
 )
 
-// MissedRunsTotal counts each newly-detected missed run as a strictly
-// monotonic counter. The reconciler increments it by the delta between the
-// current MissedRunsSince() result and the previously-emitted value (tracked
-// per-monitor in memory). Used by burn-rate alerts; the existing
-// cronguard_missed_runs gauge stays for at-a-glance state.
-//
-// Labelled by (namespace, name) — the CronJobMonitor's own identity — not the
-// referenced cronjob. This lets the deletion path clean the series up without
-// needing to remember the cronjob name after the CR is gone (see M3), and
-// matches the label set of the other reconcile counters. Burn-rate alerts
-// aggregate rate() without the cronjob label, so this is transparent to them.
+// MissedRunsTotal accumulates missed runs for the burn-rate alerts. It has no
+// cronjob label: Forget would not know it once the monitor is gone.
 var MissedRunsTotal = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "cronguard_missed_runs_total",
@@ -53,4 +43,11 @@ var MissedRunsTotal = prometheus.NewCounterVec(
 // Safe to call once during manager bootstrap.
 func MustRegister(reg prometheus.Registerer) {
 	reg.MustRegister(ReconcileTotal, ReconcileDurationSeconds, MissedRunsTotal)
+}
+
+// Forget drops the series of a deleted monitor.
+func Forget(namespace, name string) {
+	monitor := prometheus.Labels{"namespace": namespace, "name": name}
+	ReconcileTotal.DeletePartialMatch(monitor)
+	MissedRunsTotal.Delete(monitor)
 }
