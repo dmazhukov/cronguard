@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+The operator is the same as in 0.6.0.
+
+### Added
+
+- The chart has an icon.
+
+### Fixed
+
+- Artifact Hub lists the changes of the chart again; its list ended at 0.4.5.
+
 ## [0.6.0] - 2027-01-02
 
 ### Action needed
