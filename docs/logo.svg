@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <title>CronGuard</title>
+  <path stroke="#3B82F6" stroke-width="46" d="M139.1 30.6A98 98 0 0 1 189.0 51.3M225.4 139.1A98 98 0 0 1 204.7 189.0M189.0 204.7A98 98 0 0 1 139.1 225.4M116.9 225.4A98 98 0 0 1 67.0 204.7M51.3 189.0A98 98 0 0 1 30.6 139.1M30.6 116.9A98 98 0 0 1 51.3 67.0M67.0 51.3A98 98 0 0 1 116.9 30.6"/>
+  <path stroke="#FBBF24" stroke-width="46" d="M204.7 67.0A98 98 0 0 1 225.4 116.9"/>
+  <path stroke="#FBBF24" stroke-width="24" stroke-linecap="round" d="M128 128L174.2 108.9"/>
+  <circle cx="128" cy="128" r="23" fill="#3B82F6"/>
+</svg>

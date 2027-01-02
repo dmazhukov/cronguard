@@ -101,7 +101,8 @@ CRD changes at minor versions; the CHANGELOG calls them out.
 To cut a release:
 
 1. Update `CHANGELOG.md` (move `Unreleased` to a versioned block).
-2. Bump `charts/cronguard/Chart.yaml` `version` and `appVersion`.
+2. In `charts/cronguard/Chart.yaml` bump `version` and `appVersion`, and rewrite
+   `artifacthub.io/changes`: Artifact Hub's changelog shows nothing else.
 3. PR with the changelog/version bump.
 4. After merge, tag the commit on `main` (the merge gave it a new SHA) and push:
    ```bash
