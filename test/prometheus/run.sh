@@ -19,7 +19,8 @@ render_chart > "$work/rules.yaml"
 # With the chart's ServiceMonitor, CronGuardOperatorDown also matches on the
 # release namespace: that render is only syntax-checked.
 render_chart --set serviceMonitor.enabled=true > "$work/servicemonitor.yaml"
-promtool check rules "$work/rules.yaml" "$work/servicemonitor.yaml"
+yq '.spec' "$root/config/prometheus/kube-job-failed.yaml" > "$work/kube-job-failed.yaml"
+promtool check rules "$work/rules.yaml" "$work/servicemonitor.yaml" "$work/kube-job-failed.yaml"
 
 if ! diff -u <(yq -o=json '.spec' "$root/config/prometheus/rules.yaml") <(yq -o=json "$work/rules.yaml"); then
   echo "config/prometheus/rules.yaml is stale; run make sync-rules" >&2

@@ -6,11 +6,11 @@ Alert fires when `Ready` has been False for at least 10 minutes with a reason th
 
 ```promql
 min by (cluster, namespace, exported_namespace, name, cronjob, type) (
-  last_over_time(cronguard_condition{type="Ready",reason!~"ScheduleMissed|ConsecutiveFailures|DurationExceeded|CronJobSuspended"}[3m]) == 0
+  last_over_time(cronguard_condition{type="Ready",reason!~"ScheduleMissed|ConsecutiveFailures|NoRecentSuccess|StillRunning|DurationExceeded|CronJobSuspended"}[3m]) == 0
 )
 ```
 
-`Ready` is the aggregate condition. It is True only when `Reconciled`, `ScheduleHealthy`, `ExecutionHealthy` and `DurationHealthy` are all True; when one is False, `Ready` is False with the reason of the first False one in that order. The excluded reasons do not page here: `ScheduleMissed`, `ConsecutiveFailures` and `DurationExceeded` have their own alerts, and `CronJobSuspended` is a pause someone asked for. That leaves the `Reconciled=False` reasons `CronJobNotFound`, `InvalidSchedule`, `UnsatisfiableSchedule` and `InvalidTimeZone`, and any reason a later release adds.
+`Ready` is the aggregate condition. It is True only when `Reconciled`, `ScheduleHealthy`, `ExecutionHealthy`, `SuccessHealthy` and `DurationHealthy` are all True; when one is False, `Ready` is False with the reason of the first False one in that order. The excluded reasons do not page here: all but the last have their own alerts, and `CronJobSuspended` is a pause someone asked for. That leaves the `Reconciled=False` reasons `CronJobNotFound`, `InvalidSchedule`, `UnsatisfiableSchedule` and `InvalidTimeZone`, and any reason a later release adds.
 
 The alert has no `reason` label, because the reason can change while `Ready` stays False and a changed label set would restart the 10 minutes. Read the reason from the monitor (Quick triage, step 1).
 

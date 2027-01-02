@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Action needed
+
+- **Alert rules that you do not take from the chart:** apply `config/observability` again, or copy `CronGuardStillRunning`, `CronGuardNoRecentSuccess`, `CronGuardDurationExceeded` and `CronGuardNotReady` from `config/prometheus/rules.yaml`. Until then `CronGuardNotReady` pages for the two new reasons as `critical`.
+
+### Added
+
+- **A run that hangs is reported while it hangs.** Once a Job has run longer than `maxDurationSeconds`, `DurationHealthy` turns False with the reason `StillRunning` and the new alert `CronGuardStillRunning` fires (`warning`). Until now only finished runs were judged: with `concurrencyPolicy: Allow` a hung Job never showed, with `Forbid` only as missed runs.
+- **A success that stays away is reported.** The new condition `SuccessHealthy` and alert `CronGuardNoRecentSuccess` (`warning`) catch runs that are neither missed nor failed, such as hung runs without a `maxDurationSeconds` and runs that `concurrencyPolicy: Replace` ends early. The limit is `alertAfterMissedRuns` times `maxConsecutiveFailures` slots of the schedule, 4 by default, so there is nothing to set up. Next to `CronGuardScheduleMissed` or `CronGuardConsecutiveFailures` the alert stays silent.
+- The message of `ScheduleHealthy` names the Job that holds back the next runs under `concurrencyPolicy: Forbid`, and that of `ExecutionHealthy` the reason of the last failure, such as `DeadlineExceeded`.
+- `config/prometheus/kube-job-failed.yaml` replaces `KubeJobFailed` of kube-prometheus-stack, which fires for a failed Job until it is deleted, and leaves monitored CronJobs to CronGuard.
+
+### Changed
+
+- `Ready` is False while a run is over its budget or a success is overdue.
+- `CronGuardDurationExceeded` has no `reason` label any more and also covers a run that is over its budget and still running.
+
+### Fixed
+
+- A success or failure stamped by a clock that runs ahead no longer stays the last one until that time comes, and a clock up to a minute ahead is trusted: a run stamped a second ahead used to be left out until the next look at the monitor.
+
 ## [0.5.0] - 2027-01-01
 
 ### Action needed

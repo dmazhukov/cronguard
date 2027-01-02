@@ -88,10 +88,16 @@ prometheusRule:
     consecutiveFailures:
       for: 5m
       severity: warning
+    stillRunning:
+      for: 5m
+      severity: warning
+    noRecentSuccess:
+      for: 5m
+      severity: warning
     durationExceeded:
       for: 1m
       severity: info
-    # Ready=False for reasons the three alerts above do not cover (a missing
+    # Ready=False for reasons the alerts above do not cover (a missing
     # CronJob, a schedule or time zone that cannot be evaluated). A suspended
     # CronJob does not page.
     notReady:

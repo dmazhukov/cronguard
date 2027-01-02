@@ -59,6 +59,35 @@ spec:
   cronJobRef: {name: e2e-fail}
   maxConsecutiveFailures: 1
 ---
+# A run that never ends, and under Forbid keeps the next ones from starting.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: e2e-hung}
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: main
+              image: busybox:1.36
+              command: ["/bin/sh", "-c", "sleep 3600"]
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+---
+apiVersion: monitoring.cronguard.io/v1alpha1
+kind: CronJobMonitor
+metadata: {name: e2e-hung-mon}
+spec:
+  cronJobRef: {name: e2e-hung}
+  maxDurationSeconds: 10
+  maxConsecutiveFailures: 1
+  gracePeriodSeconds: 0
+---
 # Kubernetes accepts @every on a CronJob; CronGuard rejects it on purpose.
 # Not suspended: the suspend check runs before the schedule is parsed, so a
 # suspended CronJob reports CronJobSuspended whatever its schedule. The first

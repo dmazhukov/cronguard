@@ -43,7 +43,7 @@ The operator emits Kubernetes events on the `CronJobMonitor`, only on transition
 |---|---|---|
 | Warning | `CronJobNotFound`, `CronJobSuspended`, `InvalidSchedule`, `InvalidTimeZone`, `UnsatisfiableSchedule` | Measuring stopped; the same reason is on the `Reconciled` condition. |
 | Warning | `ScheduleMismatch` | The monitor's `spec.schedule` differs from the CronJob's own; once, when it takes effect. |
-| Warning | `ScheduleMissed`, `ConsecutiveFailures`, `DurationExceeded` | An SLO axis turned False. |
+| Warning | `ScheduleMissed`, `ConsecutiveFailures`, `NoRecentSuccess`, `StillRunning`, `DurationExceeded` | An SLO axis turned False. |
 | Normal | `ReconcileSuccess` | Measuring resumed after one of the first-row reasons. |
 
 ```bash

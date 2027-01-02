@@ -76,6 +76,7 @@ var _ = Describe("missed runs", func() {
 			st = r.at("12:30")
 			Expect(verdict(st, monitoringv1alpha1.ConditionReconciled)).To(HavePrefix("False " + reason + ": " + message))
 			Expect(verdict(st, monitoringv1alpha1.ConditionScheduleHealthy)).To(HavePrefix("Unknown " + scheduleReason + ": " + message))
+			Expect(verdict(st, monitoringv1alpha1.ConditionSuccessHealthy)).To(HavePrefix("Unknown " + scheduleReason + ": " + message))
 			Expect(verdict(st, monitoringv1alpha1.ConditionReady)).To(HavePrefix("False " + reason + ": Reconciled: " + message))
 			Expect(st.NextExpectedTime).To(BeNil())
 			Expect(r.wake).To(BeZero(), "the repair is an event")
@@ -146,6 +147,7 @@ var _ = Describe("missed runs", func() {
 
 		st := r.at("10:30")
 		Expect(st.LastScheduleTime).To(BeNil())
+		Expect(st.LastSuccessTime).To(BeNil())
 		Expect(measuredSince(st)).To(BeTemporally("==", utc("10:30")))
 		Expect(r.at("12:05").MissedRuns).To(BeEquivalentTo(2))
 	})
@@ -155,7 +157,9 @@ var _ = Describe("missed runs", func() {
 		cj.CreationTimestamp = *stamp("15:30")
 		r := newRig(cj, newMonitor())
 		Expect(r.at("11:05").MissedRuns).To(BeEquivalentTo(2), "a creation in the future says nothing")
-		Expect(r.at("16:30").MissedRuns).To(BeEquivalentTo(1), "nobody saw that there was no CronJob until 15:30")
+		st := r.at("16:30")
+		Expect(st.MissedRuns).To(BeEquivalentTo(1), "nobody saw that there was no CronJob until 15:30")
+		Expect(verdict(st, monitoringv1alpha1.ConditionSuccessHealthy)).To(HaveSuffix("due by 2050-06-01T20:01:00Z"))
 	})
 
 	It("are counted although a run claims to have started in the future", func() {

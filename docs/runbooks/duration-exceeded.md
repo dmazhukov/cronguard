@@ -2,7 +2,7 @@
 
 ## Symptom
 
-Alert fires when `cronguard_condition{type="DurationHealthy"} == 0` for at least 1 minute. The last finished run took longer than the monitor's `maxDurationSeconds`. A failed run that ended within the budget is skipped, so the alert can stay on an older run; step 1 of the triage names the Job.
+Alert fires when `cronguard_condition{type="DurationHealthy"} == 0` for at least 1 minute. The last finished run took longer than the monitor's `maxDurationSeconds`. A run over the budget that has not finished counts as well; after 5 minutes [CronGuardStillRunning](still-running.md) fires next to this alert. A failed run that ended within the budget is skipped, so the alert can stay on an older run; step 1 of the triage names the Job.
 
 A failed run's duration ends when the Job controller failed it. If the Job failed, check the reason of its `Failed` condition — `DeadlineExceeded` means `activeDeadlineSeconds` stopped a run that was still going; `BackoffLimitExceeded` means the time went mostly to the pauses between retries (10s, doubling), so start from [consecutive-failures](consecutive-failures.md) rather than from resource usage.
 
@@ -19,7 +19,7 @@ User-visible impact: when the run succeeded, the Job is finishing — output is 
    kubectl get cronjobmonitor <name> -n <ns> \
      -o jsonpath='{.status.conditions[?(@.type=="DurationHealthy")].message}{"\n"}'
    ```
-   The answer looks like `backup-29980592 took 2300s (budget 1800s)`; that Job is `<job>` below.
+   The answer looks like `backup-29980592 took 2300s (budget 1800s)`; that Job is `<job>` below. If it says `is still running`, go to [still-running](still-running.md).
 2. Compare it with its peers:
    ```bash
    kubectl get cronjobmonitor <name> -n <ns> -o json \

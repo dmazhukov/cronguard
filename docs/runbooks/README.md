@@ -6,6 +6,8 @@ Runbooks linked from the default `PrometheusRule` annotations. Each runbook cove
 
 - [schedule-missed](schedule-missed.md) — `CronGuardScheduleMissed`
 - [consecutive-failures](consecutive-failures.md) — `CronGuardConsecutiveFailures`
+- [still-running](still-running.md) — `CronGuardStillRunning`
+- [no-recent-success](no-recent-success.md) — `CronGuardNoRecentSuccess`
 - [duration-exceeded](duration-exceeded.md) — `CronGuardDurationExceeded`
 - [not-ready](not-ready.md) — `CronGuardNotReady`
 - [operator-down](operator-down.md) — `CronGuardOperatorDown`

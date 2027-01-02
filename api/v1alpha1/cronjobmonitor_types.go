@@ -169,6 +169,7 @@ const (
 	ConditionScheduleHealthy  = "ScheduleHealthy"
 	ConditionExecutionHealthy = "ExecutionHealthy"
 	ConditionDurationHealthy  = "DurationHealthy"
+	ConditionSuccessHealthy   = "SuccessHealthy"
 	ConditionReady            = "Ready"
 )
 
@@ -194,6 +195,8 @@ const (
 	ReasonNoRuns                = "NoRuns"
 	ReasonWithinBudget          = "WithinBudget"
 	ReasonDurationExceeded      = "DurationExceeded"
+	ReasonStillRunning          = "StillRunning"
+	ReasonNoRecentSuccess       = "NoRecentSuccess"
 	ReasonCheckDisabled         = "CheckDisabled"
 	ReasonAllChecksPass         = "AllChecksPass"
 )
