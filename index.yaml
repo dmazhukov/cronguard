@@ -3,6 +3,45 @@ entries:
   cronguard:
   - annotations:
       artifacthub.io/category: monitoring-logging
+      artifacthub.io/license: Apache-2.0
+      artifacthub.io/links: |
+        - name: GitHub
+          url: https://github.com/dmazhukov/cronguard
+        - name: Changelog
+          url: https://github.com/dmazhukov/cronguard/blob/main/CHANGELOG.md
+        - name: OCI
+          url: oci://ghcr.io/dmazhukov/charts/cronguard
+      artifacthub.io/signKey: |
+        fingerprint: D8D23047F2F66F57F4E70514006E990174AB7D61
+        url: https://dmazhukov.github.io/cronguard/pgp_keys.asc
+    apiVersion: v2
+    appVersion: 0.5.0
+    created: "2027-01-02T00:00:48.442684475Z"
+    description: SLO-style observability operator for Kubernetes CronJobs
+    digest: d21e59710ddf0714c0a0f0db9d02b35bf4b5dbd973204f3334de0c35fc911632
+    home: https://github.com/dmazhukov/cronguard
+    keywords:
+    - kubernetes
+    - operator
+    - cronjob
+    - prometheus
+    - sre
+    - slo
+    - monitoring
+    kubeVersion: '>=1.28.0-0'
+    maintainers:
+    - email: dmitry0983@gmail.com
+      name: Dmitrii Zhukov
+      url: https://github.com/dmazhukov
+    name: cronguard
+    sources:
+    - https://github.com/dmazhukov/cronguard
+    type: application
+    urls:
+    - https://dmazhukov.github.io/cronguard/cronguard-0.5.0.tgz
+    version: 0.5.0
+  - annotations:
+      artifacthub.io/category: monitoring-logging
       artifacthub.io/changes: |
         - kind: fixed
           description: A monitor schedule with a TZ=/CRON_TZ= prefix not followed by a space reports InvalidSchedule instead of panicking the reconcile
@@ -700,4 +739,4 @@ entries:
     urls:
     - https://dmazhukov.github.io/cronguard/cronguard-0.2.0.tgz
     version: 0.2.0
-generated: "2026-10-17T23:27:25.009426683Z"
+generated: "2027-01-02T00:00:48.441415687Z"

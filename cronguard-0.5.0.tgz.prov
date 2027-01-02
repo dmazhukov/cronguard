@@ -1,0 +1,60 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+annotations:
+  artifacthub.io/category: monitoring-logging
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: GitHub
+      url: https://github.com/dmazhukov/cronguard
+    - name: Changelog
+      url: https://github.com/dmazhukov/cronguard/blob/main/CHANGELOG.md
+    - name: OCI
+      url: oci://ghcr.io/dmazhukov/charts/cronguard
+  artifacthub.io/signKey: |
+    fingerprint: D8D23047F2F66F57F4E70514006E990174AB7D61
+    url: https://dmazhukov.github.io/cronguard/pgp_keys.asc
+apiVersion: v2
+appVersion: 0.5.0
+description: SLO-style observability operator for Kubernetes CronJobs
+home: https://github.com/dmazhukov/cronguard
+keywords:
+- - kubernetes
+- - operator
+- - cronjob
+- - prometheus
+- - sre
+- - slo
+- - monitoring
+kubeVersion: '>=1.28.0-0'
+maintainers:
+- - email: dmitry0983@gmail.com
+  name: Dmitrii Zhukov
+  url: https://github.com/dmazhukov
+name: cronguard
+sources:
+- - https://github.com/dmazhukov/cronguard
+type: application
+version: 0.5.0
+
+...
+files:
+  cronguard-0.5.0.tgz: sha256:d21e59710ddf0714c0a0f0db9d02b35bf4b5dbd973204f3334de0c35fc911632
+
+-----BEGIN PGP SIGNATURE-----
+
+wsG5BAEBCgBtBYJrOD4mCRAAbpkBdKt9YUUUAAAAAAAcACBzYWx0QG5vdGF0aW9u
+cy5vcGVucGdwanMub3Jn4LuH04ILPP2Kr05QRG3LGi4vf8jf939sTq8GdX+WOI8W
+IQTY0jBH8vZvV/TnBRQAbpkBdKt9YQAAp60QAI22PO8OcLfsY3fIPNKJH7LAQIBH
+RDcuPdf1HGrCg874JUhwwK122EGzzUKMiT4jw55/3YYvY7EPyHCHpoGpjkY2MK9B
+0NRmexPM7R4LMP7+bpji7j3xqCWIo/CtR5yNKCiFD/tc7NCxaFeo3Pw+wim1O2n0
+Ij6gKCuKjPCv2QQSb8VS4cr4xl/DxEv+eAL8u1L0AZSsBWMSB8vDKs1WlIzKG8yi
+PFWqhWJnbQuAX6qGE82cMsGNnUAjuIZeGSke0pjt+rU7qiFi5mCg9+i1iUY+4pjO
+6j6Qmhtz2PIOBCLZIxolD+TLPXm9rc2O3qm6oOu+cIJTgLjzJv3a4QRN3V+NfE1P
+C7iAZ80BNI9n9zIzk2VtqYpT5hIo6cJlrw3SmltQVUA98khflkzq1sHs+zH8WvTU
+p4Emj7WQGZk87WVfkJK419QWnDP+7/4SFBGqP9VQCb3LTOiu21lxiRlwOC1kN/29
+aBbaeoRf3d3/N6fwyVziunaMKiArfNKvTVNQCEXfNmEIYbVPADcbxFAf5TEMX4WF
+waH19TGHmIaIPuvkL/MicYzwreU5U0a3b7pTzpGN22GK5sRZjJQMJgOPsiOOK3f8
+Rn5s9v+uQZvgxWKUokNDVIx7kgGlTSye3Wrh19vnjtJtFPnmh0jGQ2yLvc5Xrzmg
+q9896pd6WEkW33Qt
+-----END PGP SIGNATURE-----
