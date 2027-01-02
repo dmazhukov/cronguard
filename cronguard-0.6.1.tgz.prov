@@ -1,0 +1,77 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+annotations:
+  artifacthub.io/category: monitoring-logging
+  artifacthub.io/changes: |
+    - kind: changed
+      description: The operator is the same as in 0.6.0. Coming from 0.4.x, read "Action needed" of 0.5.0 and 0.6.0 first
+      links:
+        - name: CHANGELOG
+          url: https://github.com/dmazhukov/cronguard/blob/main/CHANGELOG.md
+    - kind: added
+      description: Since 0.6.0, a run that hangs past maxDurationSeconds is reported while it hangs (CronGuardStillRunning)
+    - kind: added
+      description: Since 0.6.0, a success that stays away is reported (condition SuccessHealthy, alert CronGuardNoRecentSuccess)
+    - kind: changed
+      description: Since 0.5.0, a missed run counts as soon as its grace period ends, not one schedule period later
+    - kind: changed
+      description: Since 0.5.0, CronGuardNotReady pages only when a monitor cannot judge its CronJob
+    - kind: fixed
+      description: Since 0.5.0, the operator needs a third of the memory
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/links: |
+    - name: GitHub
+      url: https://github.com/dmazhukov/cronguard
+    - name: Changelog
+      url: https://github.com/dmazhukov/cronguard/blob/main/CHANGELOG.md
+    - name: OCI
+      url: oci://ghcr.io/dmazhukov/charts/cronguard
+  artifacthub.io/signKey: |
+    fingerprint: D8D23047F2F66F57F4E70514006E990174AB7D61
+    url: https://dmazhukov.github.io/cronguard/pgp_keys.asc
+apiVersion: v2
+appVersion: 0.6.1
+description: SLO-style observability operator for Kubernetes CronJobs
+home: https://github.com/dmazhukov/cronguard
+icon: https://raw.githubusercontent.com/dmazhukov/cronguard/main/docs/logo.svg
+keywords:
+- - kubernetes
+- - operator
+- - cronjob
+- - prometheus
+- - sre
+- - slo
+- - monitoring
+kubeVersion: '>=1.28.0-0'
+maintainers:
+- - email: dmitry0983@gmail.com
+  name: Dmitrii Zhukov
+  url: https://github.com/dmazhukov
+name: cronguard
+sources:
+- - https://github.com/dmazhukov/cronguard
+type: application
+version: 0.6.1
+
+...
+files:
+  cronguard-0.6.1.tgz: sha256:31e30e398e4a8c1865df6d08ed3ad98ca786b3987a056a6b467443ab5f633edc
+
+-----BEGIN PGP SIGNATURE-----
+
+wsG5BAEBCgBtBYJrORV6CRAAbpkBdKt9YUUUAAAAAAAcACBzYWx0QG5vdGF0aW9u
+cy5vcGVucGdwanMub3Jn3enf9l6Nnc49JZDQ9u0ZjqWLE9BLLhgPGxOBOXnOfasW
+IQTY0jBH8vZvV/TnBRQAbpkBdKt9YQAAsJwP/2ilUPKQF1s7CbJf6sqvXs9PsshX
+wSNZ87d7kC1euFYcwkV27Q2cTNVdvJ3tcBCgNCLb9UmNcsl0KaKge16Cgp0kbAv8
++ayi0qXa5gXhSzR7iT4wKzBAQoAYVv7IZ5pB+aBkp+yGc2O//4FqwJuBibcOvcLr
+6FTI3I2b4rfIAisU6M9z8oESw7TWwWM6oeA6zf6gu6n5UA7ywnx1/JXXlMqmtOHY
+JoJ0QzQUYDVBJmdKA1lj+TIMn6Z8oDIfee09KJ7Qe8wx9mOrWWMzNPXtWeDAL+pT
+Zmr3e1/cz2lroz7eJQCvDzFjZm21faLzgo9XaPoZPv68eTcG7Uq0K8GJODc5Yaqd
+q5a492IajQJpRyO3tqhVEsOieSb3TCT/iW+iYLU9Se2Mo/tPnAYpam2Wd1iO0Eyx
+qwqMdnMnSv63PTPFDWm/AbI6WCx+jrjCeBjO62ACjRDb2BXjeQ50i7FlFZqYQxXn
+v1Qt9sKXVBby0f72ySxO2bNlKC8UVyBUL/zqP75rQcnDL2WMNO/5Y0EYo48jk3wB
+GtxrTra62CNma+3a3wnaSAQmcOhsZdfP44s901ZemeikwCik1qKgZ4T7uPosazp5
+pdxuGAvS2V8hiLKqk2uaAsv4+EVUWUWPY58tGrBBzFqkUrJ+1Iw0kacGKqWqXtjh
+d2vRKc4eA1FgxB8w
+-----END PGP SIGNATURE-----

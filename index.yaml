@@ -3,6 +3,62 @@ entries:
   cronguard:
   - annotations:
       artifacthub.io/category: monitoring-logging
+      artifacthub.io/changes: |
+        - kind: changed
+          description: The operator is the same as in 0.6.0. Coming from 0.4.x, read "Action needed" of 0.5.0 and 0.6.0 first
+          links:
+            - name: CHANGELOG
+              url: https://github.com/dmazhukov/cronguard/blob/main/CHANGELOG.md
+        - kind: added
+          description: Since 0.6.0, a run that hangs past maxDurationSeconds is reported while it hangs (CronGuardStillRunning)
+        - kind: added
+          description: Since 0.6.0, a success that stays away is reported (condition SuccessHealthy, alert CronGuardNoRecentSuccess)
+        - kind: changed
+          description: Since 0.5.0, a missed run counts as soon as its grace period ends, not one schedule period later
+        - kind: changed
+          description: Since 0.5.0, CronGuardNotReady pages only when a monitor cannot judge its CronJob
+        - kind: fixed
+          description: Since 0.5.0, the operator needs a third of the memory
+      artifacthub.io/license: Apache-2.0
+      artifacthub.io/links: |
+        - name: GitHub
+          url: https://github.com/dmazhukov/cronguard
+        - name: Changelog
+          url: https://github.com/dmazhukov/cronguard/blob/main/CHANGELOG.md
+        - name: OCI
+          url: oci://ghcr.io/dmazhukov/charts/cronguard
+      artifacthub.io/signKey: |
+        fingerprint: D8D23047F2F66F57F4E70514006E990174AB7D61
+        url: https://dmazhukov.github.io/cronguard/pgp_keys.asc
+    apiVersion: v2
+    appVersion: 0.6.1
+    created: "2027-01-02T15:19:32.539192078Z"
+    description: SLO-style observability operator for Kubernetes CronJobs
+    digest: 31e30e398e4a8c1865df6d08ed3ad98ca786b3987a056a6b467443ab5f633edc
+    home: https://github.com/dmazhukov/cronguard
+    icon: https://raw.githubusercontent.com/dmazhukov/cronguard/main/docs/logo.svg
+    keywords:
+    - kubernetes
+    - operator
+    - cronjob
+    - prometheus
+    - sre
+    - slo
+    - monitoring
+    kubeVersion: '>=1.28.0-0'
+    maintainers:
+    - email: dmitry0983@gmail.com
+      name: Dmitrii Zhukov
+      url: https://github.com/dmazhukov
+    name: cronguard
+    sources:
+    - https://github.com/dmazhukov/cronguard
+    type: application
+    urls:
+    - https://dmazhukov.github.io/cronguard/cronguard-0.6.1.tgz
+    version: 0.6.1
+  - annotations:
+      artifacthub.io/category: monitoring-logging
       artifacthub.io/license: Apache-2.0
       artifacthub.io/links: |
         - name: GitHub
@@ -778,4 +834,4 @@ entries:
     urls:
     - https://dmazhukov.github.io/cronguard/cronguard-0.2.0.tgz
     version: 0.2.0
-generated: "2027-01-02T09:53:17.615466268Z"
+generated: "2027-01-02T15:19:32.538009128Z"
