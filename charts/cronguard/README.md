@@ -94,7 +94,7 @@ kubectl delete crd cronjobmonitors.monitoring.cronguard.io
 | `serviceMonitor.interval` | string | `30s` | Scrape interval. Keep it under 3 minutes: the condition alerts look back that far. |
 | `serviceMonitor.scrapeTimeout` | string | `10s` | Scrape timeout. |
 | `serviceMonitor.honorLabels` | boolean | `false` | Pass through `honorLabels` to scrape config. Not needed for the monitor's `namespace` label: the ServiceMonitor copies it back from `exported_namespace` either way. |
-| `prometheusRule.enabled` | boolean | `false` | Render a `PrometheusRule` with seven default CronGuard alerts (4 SLO-axis + 2 burn-rate + Operator Down). `CronGuardOperatorDown` matches on the release namespace only when `serviceMonitor.enabled` is set, because the namespace label comes from that scrape; without it the alert watches for any CronGuard, so it stays quiet while another installation scraped by the same Prometheus is up. |
+| `prometheusRule.enabled` | boolean | `false` | Render a `PrometheusRule` with nine default CronGuard alerts (6 on the conditions of a monitor + 2 burn-rate + Operator Down). `CronGuardOperatorDown` matches on the release namespace only when `serviceMonitor.enabled` is set, because the namespace label comes from that scrape; without it the alert watches for any CronGuard, so it stays quiet while another installation scraped by the same Prometheus is up. |
 | `prometheusRule.namespace` | string | `""` | Namespace for the `PrometheusRule`. Empty defaults to release namespace. |
 | `prometheusRule.labels` | object | `{}` | Extra labels on the `PrometheusRule`. |
 | `prometheusRule.interval` | string | `30s` | Rule evaluation interval. |
@@ -102,6 +102,10 @@ kubectl delete crd cronjobmonitors.monitoring.cronguard.io
 | `prometheusRule.thresholds.scheduleMissed.severity` | string | `warning` | Severity label for `CronGuardScheduleMissed`. |
 | `prometheusRule.thresholds.consecutiveFailures.for` | string | `5m` | `for:` duration for `CronGuardConsecutiveFailures`. |
 | `prometheusRule.thresholds.consecutiveFailures.severity` | string | `warning` | Severity label for `CronGuardConsecutiveFailures`. |
+| `prometheusRule.thresholds.stillRunning.for` | string | `5m` | `for:` duration for `CronGuardStillRunning`, on top of the monitor's `maxDurationSeconds`. |
+| `prometheusRule.thresholds.stillRunning.severity` | string | `warning` | Severity label for `CronGuardStillRunning`. |
+| `prometheusRule.thresholds.noRecentSuccess.for` | string | `5m` | `for:` duration for `CronGuardNoRecentSuccess`. |
+| `prometheusRule.thresholds.noRecentSuccess.severity` | string | `warning` | Severity label for `CronGuardNoRecentSuccess`. |
 | `prometheusRule.thresholds.durationExceeded.for` | string | `1m` | `for:` duration for `CronGuardDurationExceeded`. |
 | `prometheusRule.thresholds.durationExceeded.severity` | string | `info` | Severity label for `CronGuardDurationExceeded`. |
 | `prometheusRule.thresholds.notReady.for` | string | `10m` | `for:` duration for `CronGuardNotReady`. |
@@ -183,7 +187,7 @@ The `release: prometheus` label is what the kube-prometheus-stack chart selects 
 
 ## PrometheusRule (alerts)
 
-Set `prometheusRule.enabled: true` to ship seven default alerts as a `PrometheusRule` resource. Requires prometheus-operator CRDs in the cluster. Set `serviceMonitor.enabled: true` with it unless Prometheus already scrapes the operator another way: the alerts read the `cronguard_*` series, and with no scrape `CronGuardOperatorDown` fires and the other six have no data.
+Set `prometheusRule.enabled: true` to ship nine default alerts as a `PrometheusRule` resource. Requires prometheus-operator CRDs in the cluster. Set `serviceMonitor.enabled: true` with it unless Prometheus already scrapes the operator another way: the alerts read the `cronguard_*` series, and with no scrape `CronGuardOperatorDown` fires and the other eight have no data.
 
 ```yaml
 serviceMonitor:
@@ -207,6 +211,19 @@ helm upgrade cronguard oci://ghcr.io/dmazhukov/charts/cronguard --version <chart
 Override individual thresholds via `--set prometheusRule.thresholds.scheduleMissed.for=10m`.
 
 [`config/prometheus/rules.yaml`](https://github.com/dmazhukov/cronguard/blob/main/config/prometheus/rules.yaml) is the same set of rules with the default values, generated from this chart for users not on Helm.
+
+### Instead of KubeJobFailed
+
+`KubeJobFailed` of kube-prometheus-stack fires until the failed Job is deleted, even when later runs succeed. [`config/prometheus/kube-job-failed.yaml`](https://github.com/dmazhukov/cronguard/blob/main/config/prometheus/kube-job-failed.yaml) is the same alert without the CronJobs that have a monitor; those are left to `CronGuardConsecutiveFailures`, which resolves with the next success. It needs the alerts of this chart turned on. Apply the file to the namespace of your rules, and give it the release name of kube-prometheus-stack, by which that chart selects rules:
+
+```bash
+kubectl apply -n monitoring -f https://raw.githubusercontent.com/dmazhukov/cronguard/main/config/prometheus/kube-job-failed.yaml
+kubectl label -n monitoring prometheusrule kube-job-failed release=<release> --overwrite
+```
+
+Once Prometheus lists the rule group `kube-job-failed`, set `defaultRules.disabled.KubeJobFailed: true` in the values of kube-prometheus-stack.
+
+A single failure of a monitored CronJob then alerts only with `maxConsecutiveFailures: 1`; the default is 2.
 
 ## Compatibility
 

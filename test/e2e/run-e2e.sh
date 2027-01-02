@@ -115,6 +115,14 @@ fi
 log "Missed runs accumulate"
 wait_reason e2e-missed-mon ScheduleHealthy ScheduleMissed 180s
 
+log "A run that hangs is reported while it runs, and as what holds back the next ones"
+wait_reason e2e-hung-mon DurationHealthy StillRunning 180s
+wait_reason e2e-hung-mon SuccessHealthy NoRecentSuccess 240s
+wait_reason e2e-hung-mon ScheduleHealthy ScheduleMissed 240s
+kubectl -n "$SAMPLE_NS" get cronjobmonitor e2e-hung-mon \
+  -o jsonpath='{.status.conditions[?(@.type=="ScheduleHealthy")].message}' | grep 'Job e2e-hung-[0-9]* is active' \
+  || { log "e2e-hung-mon does not name the active Job"; exit 1; }
+
 # Scrape from inside the cluster, through the metrics Service by its DNS
 # name, which a port-forward to the Deployment would bypass.
 METRICS_URL="http://cronguard-metrics.${RELEASE_NS}.svc:8080/metrics"

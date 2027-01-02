@@ -131,6 +131,14 @@ and ends while the operator is down is invisible to it: a re-creation is covered
 by the CronJob's `creationTimestamp`, a suspend is not, and its slots count as
 missed until the next run starts.
 
+## Addendum (2027-01-01): `lastSuccessfulTime` serves `SuccessHealthy`
+
+`SuccessHealthy` asks when a run last succeeded, not which slots had a run, so a
+completion time is the right witness there, whichever schedule the monitor
+follows. Like `lastScheduleTime` it is read in each reconcile, ignored if it is
+more than a minute after `now` (two clocks are never quite the same), and not
+written back. Missed runs still do not use it, for the reason given above.
+
 ## Alternatives considered
 
 **Read run history from Prometheus** (the `--prometheus-url` idea). It would

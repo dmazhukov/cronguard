@@ -10,7 +10,7 @@
 
 **SLO-style observability for Kubernetes CronJobs.**
 
-CronGuard is a small Kubernetes operator that wraps any existing `batch/v1.CronJob` with a `CronJobMonitor` custom resource. It watches child Jobs, tracks execution history, and exposes Prometheus metrics so you can alert on missed runs, duration overruns, and consecutive failures without hand-rolling PromQL against `kube-state-metrics`.
+CronGuard is a small Kubernetes operator that wraps any existing `batch/v1.CronJob` with a `CronJobMonitor` custom resource. It watches child Jobs, tracks execution history, and exposes Prometheus metrics so you can alert on missed runs, hung and slow runs, consecutive failures, and a success that stays away without hand-rolling PromQL against `kube-state-metrics`.
 
 ## Why
 
@@ -72,7 +72,7 @@ spec:
     name: nightly-settlement
   schedule: "0 2 * * *"
   timeZone: "Europe/Moscow"      # optional; falls back to CronJob.spec.timeZone, then UTC
-  maxDurationSeconds: 1800       # SLO: finish within 30 minutes
+  maxDurationSeconds: 1800       # SLO: finish within 30 minutes; a run that hangs alerts too
   maxConsecutiveFailures: 2      # alert after 2 failures in a row
   alertAfterMissedRuns: 2        # alert after 2 missed starts
   gracePeriodSeconds: 60
@@ -111,7 +111,7 @@ Counters and operator self-metrics (different label sets):
 | `cronguard_reconcile_duration_seconds` | histogram | none | Reconcile latency |
 | `cronguard_build_info` | gauge | `version, commit, build_date` | Always `1`; carries build metadata (also the operator-up signal) |
 
-The chart ships seven alerts (they need the prometheus-operator CRDs). Turn them on with `--set prometheusRule.enabled=true --set serviceMonitor.enabled=true`.
+The chart ships nine alerts (they need the prometheus-operator CRDs). Turn them on with `--set prometheusRule.enabled=true --set serviceMonitor.enabled=true`. Next to kube-prometheus-stack they can also [replace `KubeJobFailed`](charts/cronguard/README.md#instead-of-kubejobfailed), which keeps firing for a failed Job after later runs have succeeded.
 
 ## Dashboards
 
@@ -132,8 +132,7 @@ A pre-built Grafana dashboard ships under [`config/grafana/`](config/grafana/) �
 
 ## Roadmap
 
-- **Data-freshness SLO** — `spec.freshness`, a PromQL query for the time of the last data update: a Job can exit 0 and write nothing. Off unless a monitor asks for it.
-- `ClusterCronJobMonitor` and API `v1beta1` — when users ask for them.
+- Monitors created automatically for CronJobs that have none, and API `v1beta1` — when users ask for them.
 
 ## Development
 

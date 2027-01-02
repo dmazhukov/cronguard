@@ -32,20 +32,40 @@ spec:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} has consecutive failures"
             description: "ExecutionHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/consecutive-failures.md"
+        - alert: CronGuardStillRunning
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="DurationHealthy",reason="StillRunning"}[3m]) == 0)
+          for: 5m
+          labels:
+            severity: warning
+            component: cronguard
+          annotations:
+            summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} has a run over its budget"
+            description: "A Job of CronJob {{ $labels.cronjob }} has been running for longer than maxDurationSeconds."
+            runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/still-running.md"
+        - alert: CronGuardNoRecentSuccess
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="Ready",reason="NoRecentSuccess"}[3m]) == 0)
+          for: 5m
+          labels:
+            severity: warning
+            component: cronguard
+          annotations:
+            summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} has had no success for too long"
+            description: "No run of CronJob {{ $labels.cronjob }} has succeeded for more scheduled runs than the monitor allows, and neither missed nor failed runs explain it."
+            runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/no-recent-success.md"
         - alert: CronGuardDurationExceeded
-          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type, reason) (last_over_time(cronguard_condition{type="DurationHealthy"}[3m]) == 0)
+          expr: min by (cluster, namespace, exported_namespace, name, cronjob, type) (last_over_time(cronguard_condition{type="DurationHealthy"}[3m]) == 0)
           for: 1m
           labels:
             severity: info
             component: cronguard
           annotations:
             summary: "CronJobMonitor {{ $labels.namespace }}/{{ $labels.name }} duration SLO breached"
-            description: "DurationHealthy is False for CronJob {{ $labels.cronjob }}: {{ $labels.reason }}."
+            description: "DurationHealthy is False for CronJob {{ $labels.cronjob }}: its last run took longer than maxDurationSeconds, or one that is still running has."
             runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/duration-exceeded.md"
         - alert: CronGuardNotReady
           expr: |
             min by (cluster, namespace, exported_namespace, name, cronjob, type) (
-              last_over_time(cronguard_condition{type="Ready",reason!~"ScheduleMissed|ConsecutiveFailures|DurationExceeded|CronJobSuspended"}[3m]) == 0
+              last_over_time(cronguard_condition{type="Ready",reason!~"ScheduleMissed|ConsecutiveFailures|NoRecentSuccess|StillRunning|DurationExceeded|CronJobSuspended"}[3m]) == 0
             )
           for: 10m
           labels:

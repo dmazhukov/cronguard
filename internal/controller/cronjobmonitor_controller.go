@@ -8,6 +8,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -78,7 +79,7 @@ func (r *CronJobMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	case apierrors.IsConflict(err):
 		outcome, requeue, err = metrics.ResultRequeue, requeueAfterConflict, nil
 	case err != nil:
-		outcome = metrics.ResultError
+		outcome, requeue = metrics.ResultError, 0
 	}
 	metrics.ReconcileTotal.WithLabelValues(req.Namespace, req.Name, outcome).Inc()
 	metrics.ReconcileDurationSeconds.Observe(r.now().Sub(start).Seconds())
@@ -86,7 +87,7 @@ func (r *CronJobMonitorReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 }
 
 // reconcile updates the status and returns when the monitor must be looked at
-// again. Zero means that only a change of the CronJob can matter.
+// again. Zero means that only a change of the CronJob or its Jobs can matter.
 func (r *CronJobMonitorReconciler) reconcile(ctx context.Context, cjm *monitoringv1alpha1.CronJobMonitor) (time.Duration, error) {
 	now := r.now()
 	prior := cjm.Status.DeepCopy()
@@ -102,21 +103,24 @@ func (r *CronJobMonitorReconciler) reconcile(ctx context.Context, cjm *monitorin
 		return 0, err
 	}
 	recordRuns(cjm, jobs, now)
+	evaluateExecutionHealthy(cjm, jobs)
+	budgetEnd := evaluateDurationHealthy(cjm, jobs, now)
+	wake := nextWake(now, budgetEnd)
 
 	if !found {
-		return 0, r.notMeasuring(ctx, cjm, prior, monitoringv1alpha1.ReasonCronJobNotFound,
+		return wake, r.notMeasuring(ctx, cjm, prior, monitoringv1alpha1.ReasonCronJobNotFound,
 			fmt.Sprintf("CronJob %q not found in namespace %q", cjm.Spec.CronJobRef.Name, cjm.Namespace))
 	}
 	if cj.Spec.Suspend != nil && *cj.Spec.Suspend {
-		return 0, r.notMeasuring(ctx, cjm, prior, monitoringv1alpha1.ReasonCronJobSuspended, "CronJob is suspended")
+		return wake, r.notMeasuring(ctx, cjm, prior, monitoringv1alpha1.ReasonCronJobSuspended, "CronJob is suspended")
 	}
 	sched, reason, err := resolveSchedule(cjm, cj)
 	if err != nil {
-		return 0, r.notMeasuring(ctx, cjm, prior, reason, err.Error())
+		return wake, r.notMeasuring(ctx, cjm, prior, reason, err.Error())
 	}
 	next, ok := sched.NextSlot(now)
 	if !ok {
-		return 0, r.notMeasuring(ctx, cjm, prior, monitoringv1alpha1.ReasonUnsatisfiableSchedule,
+		return wake, r.notMeasuring(ctx, cjm, prior, monitoringv1alpha1.ReasonUnsatisfiableSchedule,
 			fmt.Sprintf("schedule %q matches no date on the calendar; it will never run", *cjm.Status.ResolvedSchedule))
 	}
 	if s := cjm.Spec.Schedule; s != "" && s != cj.Spec.Schedule && !ptr.Equal(prior.ResolvedSchedule, &s) {
@@ -139,7 +143,8 @@ func (r *CronJobMonitorReconciler) reconcile(ctx context.Context, cjm *monitorin
 	// Set again because SetStatusCondition keeps the old stamp: one from the
 	// future, left by a leader with a wrong clock, would hide every miss until then.
 	meta.FindStatusCondition(cjm.Status.Conditions, monitoringv1alpha1.ConditionReconciled).LastTransitionTime = metav1.NewTime(since)
-	evaluateScheduleHealthy(cjm)
+	evaluateScheduleHealthy(cjm, cj)
+	successDue := evaluateSuccessHealthy(cjm, sched, successFloor(cjm, prior, cj, sched, since, now), now)
 	if err := r.writeStatus(ctx, cjm, prior); err != nil {
 		return 0, err
 	}
@@ -150,18 +155,28 @@ func (r *CronJobMonitorReconciler) reconcile(ctx context.Context, cjm *monitorin
 		missedTotal.Add(float64(missed - prior.MissedRuns))
 	}
 
-	// A missed run creates no Job and so no event. Wake when the next slot
-	// that can still be missed runs out of grace.
+	// The next slot that can still be missed.
 	from := now.Add(-grace)
 	if floor.After(from) {
 		from = floor
 	}
-	due, _ := sched.NextSlot(from)
-	return max(due.Add(grace).Sub(now)+wakeMargin, minRequeue), nil
+	slot, _ := sched.NextSlot(from)
+	return nextWake(now, slot.Add(grace), budgetEnd, successDue), nil
 }
 
-// notMeasuring records why the monitor cannot be judged. Nothing wakes it
-// again but a change of the monitor or its CronJob, and both are watched.
+// nextWake returns the time until the first of the deadlines that are still
+// ahead, zero if none is. Nothing happens in the cluster when one passes, so
+// no event would bring the monitor back.
+func nextWake(now time.Time, deadlines ...time.Time) time.Duration {
+	ahead := slices.DeleteFunc(deadlines, func(t time.Time) bool { return t.Before(now) })
+	if len(ahead) == 0 {
+		return 0
+	}
+	return max(slices.MinFunc(ahead, time.Time.Compare).Sub(now)+wakeMargin, minRequeue)
+}
+
+// notMeasuring records why the schedule cannot be judged. A repair is a change
+// of the monitor or its CronJob, and both are watched.
 func (r *CronJobMonitorReconciler) notMeasuring(
 	ctx context.Context, cjm *monitoringv1alpha1.CronJobMonitor, prior *monitoringv1alpha1.CronJobMonitorStatus, reason, message string,
 ) error {
@@ -179,14 +194,13 @@ func (r *CronJobMonitorReconciler) notMeasuring(
 	cjm.Status.NextExpectedTime = nil
 	setCondition(cjm, monitoringv1alpha1.ConditionReconciled, metav1.ConditionFalse, reason, message)
 	setCondition(cjm, monitoringv1alpha1.ConditionScheduleHealthy, metav1.ConditionUnknown, scheduleReason, message)
+	setCondition(cjm, monitoringv1alpha1.ConditionSuccessHealthy, metav1.ConditionUnknown, scheduleReason, message)
 	return r.writeStatus(ctx, cjm, prior)
 }
 
-// writeStatus completes the conditions, persists the status and then emits
-// events for what changed since prior.
+// writeStatus persists the status and then emits events for what changed since
+// prior.
 func (r *CronJobMonitorReconciler) writeStatus(ctx context.Context, cjm *monitoringv1alpha1.CronJobMonitor, prior *monitoringv1alpha1.CronJobMonitorStatus) error {
-	evaluateExecutionHealthy(cjm)
-	evaluateDurationHealthy(cjm)
 	evaluateReady(cjm)
 	cjm.Status.ObservedGeneration = cjm.Generation
 	if err := r.Status().Update(ctx, cjm); err != nil {
@@ -240,8 +254,8 @@ func measuringSince(cjm *monitoringv1alpha1.CronJobMonitor, prior *monitoringv1a
 	case reconciled == nil:
 		return cjm.CreationTimestamp.Time
 	case reconciled.Status != metav1.ConditionTrue,
-		reconciled.LastTransitionTime.After(now),
-		prior.LastScheduleTime != nil && prior.LastScheduleTime.After(now),
+		fromFuture(&reconciled.LastTransitionTime, now),
+		fromFuture(prior.LastScheduleTime, now),
 		!ptr.Equal(prior.ResolvedSchedule, cjm.Status.ResolvedSchedule),
 		!ptr.Equal(prior.ResolvedTimeZone, cjm.Status.ResolvedTimeZone):
 		return now
@@ -251,21 +265,49 @@ func measuringSince(cjm *monitoringv1alpha1.CronJobMonitor, prior *monitoringv1a
 
 // missedFloor returns the moment after which a slot without a run is a miss.
 func missedFloor(cjm *monitoringv1alpha1.CronJobMonitor, cj *batchv1.CronJob, since, now time.Time) time.Time {
-	floor := since
-	if t := cj.CreationTimestamp; t.After(floor) && !t.After(now) {
-		floor = t.Time
-	}
-	if t := cjm.Status.LastScheduleTime; t != nil && t.After(floor) {
-		floor = t.Time
-	}
+	floor := latest(since, now, &cj.CreationTimestamp, cjm.Status.LastScheduleTime)
 	// Jobs that ran while the operator was down may be deleted by now; the
 	// CronJob itself still says when it last created one. That only helps if
-	// both follow the same schedule, and a time from the future says nothing.
-	sameSchedule := cjm.Spec.TimeZone == "" && (cjm.Spec.Schedule == "" || cjm.Spec.Schedule == cj.Spec.Schedule)
-	if t := cj.Status.LastScheduleTime; sameSchedule && t != nil && t.After(floor) && !t.After(now) {
-		floor = t.Time
+	// both follow the same schedule.
+	if cjm.Spec.TimeZone == "" && (cjm.Spec.Schedule == "" || cjm.Spec.Schedule == cj.Spec.Schedule) {
+		floor = latest(floor, now, cj.Status.LastScheduleTime)
 	}
 	return floor
+}
+
+// successFloor returns the moment from which a success is awaited: the last one,
+// or the start of the run that ended a series of missed ones, which needs time
+// to succeed. ScheduleHealthy keeps the latter as its lastTransitionTime, here
+// also for a series that nobody saw because the operator was down as well.
+func successFloor(
+	cjm *monitoringv1alpha1.CronJobMonitor, prior *monitoringv1alpha1.CronJobMonitorStatus, cj *batchv1.CronJob,
+	sched *schedule.Schedule, since, now time.Time,
+) time.Time {
+	floor := latest(since, now, &cj.CreationTimestamp, cjm.Status.LastSuccessTime, cj.Status.LastSuccessfulTime)
+	scheduleHealthy := meta.FindStatusCondition(cjm.Status.Conditions, monitoringv1alpha1.ConditionScheduleHealthy)
+	if last := cjm.Status.LastScheduleTime; last != nil {
+		// What was missed when the operator, had it been up, last looked before
+		// this run. wakeMargin leaves out the run's own slot if it is on time.
+		grace := time.Duration(cjm.Spec.GracePeriodSeconds)*time.Second + wakeMargin
+		missed := sched.MissedRunsSince(latest(since, now, prior.LastScheduleTime), last.Time, grace)
+		if missed >= int(cjm.Spec.AlertAfterMissedRuns) {
+			scheduleHealthy.LastTransitionTime = metav1.NewTime(now)
+		}
+	}
+	if scheduleHealthy.Status == metav1.ConditionTrue {
+		floor = latest(floor, now, &scheduleHealthy.LastTransitionTime)
+	}
+	return floor
+}
+
+// latest returns the last of since and the times, without those from the future.
+func latest(since, now time.Time, times ...*metav1.Time) time.Time {
+	for _, t := range times {
+		if t != nil && t.After(since) && !fromFuture(t, now) {
+			since = t.Time
+		}
+	}
+	return since
 }
 
 // SetupWithManager registers the reconciler. CronJob status changes are

@@ -1,7 +1,8 @@
-# promtool unit tests for the default alerts; run.sh renders them next to this
-# file as rules.yaml. Every firing alert is checked with its annotations.
+# promtool unit tests for the default alerts and kube-job-failed.yaml; run.sh
+# puts both next to this file. Every firing alert is checked with its annotations.
 rule_files:
   - rules.yaml
+  - kube-job-failed.yaml
 
 evaluation_interval: 30s
 
@@ -19,6 +20,10 @@ tests:
       - series: 'cronguard_condition{namespace="a",name="failing",cronjob="j",type="Ready",reason="ConsecutiveFailures"}'
         values: '0x60'
       - series: 'cronguard_condition{namespace="a",name="slow",cronjob="j",type="Ready",reason="DurationExceeded"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="hung",cronjob="j",type="Ready",reason="StillRunning"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="unsuccessful",cronjob="j",type="Ready",reason="NoRecentSuccess"}'
         values: '0x60'
       - series: 'cronguard_condition{namespace="a",name="paused",cronjob="j",type="Ready",reason="CronJobSuspended"}'
         values: '0x60'
@@ -87,9 +92,17 @@ tests:
         values: '0x6 stale'
       - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="ExecutionHealthy",reason="ConsecutiveFailures",pod="new"}'
         values: '_x9 0x11 stale'
-      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="DurationHealthy",reason="DurationExceeded",pod="old"}'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="DurationHealthy",reason="StillRunning",pod="old"}'
         values: '0x6 stale'
       - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="DurationHealthy",reason="DurationExceeded",pod="new"}'
+        values: '_x9 0x11 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="hung",cronjob="j",type="DurationHealthy",reason="StillRunning",pod="old"}'
+        values: '0x6 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="hung",cronjob="j",type="DurationHealthy",reason="StillRunning",pod="new"}'
+        values: '_x9 0x11 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="unsuccessful",cronjob="j",type="Ready",reason="NoRecentSuccess",pod="old"}'
+        values: '0x6 stale'
+      - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="unsuccessful",cronjob="j",type="Ready",reason="NoRecentSuccess",pod="new"}'
         values: '_x9 0x11 stale'
       - series: 'cronguard_condition{cluster="prod",namespace="a",exported_namespace="a",name="m",cronjob="j",type="Ready",reason="CronJobNotFound",pod="old"}'
         values: '0x6 stale'
@@ -103,11 +116,16 @@ tests:
       - eval_time: 4m
         alertname: CronGuardDurationExceeded
         exp_alerts: &duration
-          - exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: m, cronjob: j, type: DurationHealthy, reason: DurationExceeded}
+          - exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: m, cronjob: j, type: DurationHealthy}
             exp_annotations:
               summary: "CronJobMonitor a/m duration SLO breached"
-              description: "DurationHealthy is False for CronJob j: DurationExceeded."
-              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/duration-exceeded.md"
+              description: &duration-text "DurationHealthy is False for CronJob j: its last run took longer than maxDurationSeconds, or one that is still running has."
+              runbook_url: &duration-url "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/duration-exceeded.md"
+          - exp_labels: {severity: info, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: hung, cronjob: j, type: DurationHealthy}
+            exp_annotations:
+              summary: "CronJobMonitor a/hung duration SLO breached"
+              description: *duration-text
+              runbook_url: *duration-url
       - eval_time: 5m
         alertname: CronGuardDurationExceeded
         exp_alerts: *duration
@@ -127,6 +145,31 @@ tests:
               summary: "CronJobMonitor a/m has consecutive failures"
               description: "ExecutionHealthy is False for CronJob j: ConsecutiveFailures."
               runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/consecutive-failures.md"
+      - eval_time: 4m30s
+        alertname: CronGuardStillRunning
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CronGuardStillRunning
+        exp_alerts: &hung
+          - exp_labels: {severity: warning, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: hung, cronjob: j, type: DurationHealthy, reason: StillRunning}
+            exp_annotations:
+              summary: "CronJobMonitor a/hung has a run over its budget"
+              description: "A Job of CronJob j has been running for longer than maxDurationSeconds."
+              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/still-running.md"
+      - eval_time: 12m
+        alertname: CronGuardStillRunning
+        exp_alerts: *hung
+      - eval_time: 4m30s
+        alertname: CronGuardNoRecentSuccess
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: CronGuardNoRecentSuccess
+        exp_alerts:
+          - exp_labels: {severity: warning, component: cronguard, cluster: prod, namespace: a, exported_namespace: a, name: unsuccessful, cronjob: j, type: Ready, reason: NoRecentSuccess}
+            exp_annotations:
+              summary: "CronJobMonitor a/unsuccessful has had no success for too long"
+              description: "No run of CronJob j has succeeded for more scheduled runs than the monitor allows, and neither missed nor failed runs explain it."
+              runbook_url: "https://github.com/dmazhukov/cronguard/blob/main/docs/runbooks/no-recent-success.md"
       - eval_time: 11m
         alertname: CronGuardNotReady
         exp_alerts:
@@ -144,6 +187,72 @@ tests:
       - eval_time: 14m
         alertname: CronGuardNotReady
         exp_alerts: []
+
+  - name: NoRecentSuccess leaves a monitor that misses runs to ScheduleMissed
+    interval: 30s
+    input_series:
+      - series: 'cronguard_condition{namespace="a",name="missed",cronjob="j",type="SuccessHealthy",reason="NoRecentSuccess"}'
+        values: '0x60'
+      - series: 'cronguard_condition{namespace="a",name="missed",cronjob="j",type="Ready",reason="ScheduleMissed"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CronGuardNoRecentSuccess
+        exp_alerts: []
+
+  # The CronJob watched in namespace a of prod has a monitor, until the operator
+  # goes down at 30m. Its namesakes, and the Workflow of that name, have none.
+  - name: KubeJobFailed leaves out the Jobs of monitored CronJobs
+    interval: 30s
+    input_series:
+      - series: 'cronguard_consecutive_failures{cluster="prod",namespace="a",name="m",cronjob="watched"}'
+        values: '0x60 stale'
+      - series: 'kube_job_failed{cluster="prod",namespace="a",job_name="watched-1",condition="true"}'
+        values: '1x120'
+      - series: 'kube_job_owner{cluster="prod",namespace="a",job_name="watched-1",owner_kind="CronJob",owner_name="watched",owner_is_controller="true"}'
+        values: '1x120'
+      - series: 'kube_job_failed{cluster="prod",namespace="b",job_name="watched-1",condition="true"}'
+        values: '1x60 0x60'
+      - series: 'kube_job_owner{cluster="prod",namespace="b",job_name="watched-1",owner_kind="CronJob",owner_name="watched",owner_is_controller="true"}'
+        values: '1x120'
+      - series: 'kube_job_failed{cluster="staging",namespace="a",job_name="watched-1",condition="true"}'
+        values: '1x60 0x60'
+      - series: 'kube_job_owner{cluster="staging",namespace="a",job_name="watched-1",owner_kind="CronJob",owner_name="watched",owner_is_controller="true"}'
+        values: '1x120'
+      - series: 'kube_job_failed{cluster="prod",namespace="a",job_name="step-1",condition="true"}'
+        values: '1x60 0x60'
+      - series: 'kube_job_owner{cluster="prod",namespace="a",job_name="step-1",owner_kind="Workflow",owner_name="watched",owner_is_controller="true"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 14m30s
+        alertname: KubeJobFailed
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: KubeJobFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, cluster: prod, namespace: b, job_name: watched-1, condition: "true"}
+            exp_annotations:
+              summary: "Job b/watched-1 failed"
+              description: "Job b/watched-1 failed to complete. The alert resolves when the Job is deleted."
+              runbook_url: &job-failed "https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubejobfailed"
+          - exp_labels: {severity: warning, cluster: staging, namespace: a, job_name: watched-1, condition: "true"}
+            exp_annotations:
+              summary: "Job a/watched-1 failed"
+              description: "Job a/watched-1 failed to complete. The alert resolves when the Job is deleted."
+              runbook_url: *job-failed
+          - exp_labels: {severity: warning, cluster: prod, namespace: a, job_name: step-1, condition: "true"}
+            exp_annotations:
+              summary: "Job a/step-1 failed"
+              description: "Job a/step-1 failed to complete. The alert resolves when the Job is deleted."
+              runbook_url: *job-failed
+      - eval_time: 50m
+        alertname: KubeJobFailed
+        exp_alerts:
+          - exp_labels: {severity: warning, cluster: prod, namespace: a, job_name: watched-1, condition: "true"}
+            exp_annotations:
+              summary: "Job a/watched-1 failed"
+              description: "Job a/watched-1 failed to complete. The alert resolves when the Job is deleted."
+              runbook_url: *job-failed
 
   # Scraped 1ms off the evaluation grid, as a real scrape is: on it a sample
   # sits on both edges of a window, which Prometheus 2 and 3 count differently.

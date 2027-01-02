@@ -15,6 +15,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -49,7 +51,7 @@ var _ = Describe("conditions", func() {
 	DescribeTable("ScheduleHealthy", func(missed int, want string) {
 		monitor := newMonitor()
 		monitor.Status.MissedRuns = int32(missed)
-		evaluateScheduleHealthy(monitor)
+		evaluateScheduleHealthy(monitor, newCronJob("0 * * * *"))
 		Expect(verdict(monitor.Status, monitoringv1alpha1.ConditionScheduleHealthy)).To(Equal(want))
 	},
 		Entry(nil, 1, "True OnSchedule: 1 missed runs, below the threshold of 2"),
@@ -59,7 +61,7 @@ var _ = Describe("conditions", func() {
 
 	DescribeTable("ExecutionHealthy", func(runs string, failures int, want string) {
 		monitor := withRuns(runs)
-		evaluateExecutionHealthy(monitor)
+		evaluateExecutionHealthy(monitor, nil)
 		Expect(monitor.Status.ConsecutiveFailures).To(BeEquivalentTo(failures))
 		Expect(verdict(monitor.Status, monitoringv1alpha1.ConditionExecutionHealthy)).To(Equal(want))
 	},
@@ -76,7 +78,7 @@ var _ = Describe("conditions", func() {
 		if budget > 0 {
 			monitor.Spec.MaxDurationSeconds = &budget
 		}
-		evaluateDurationHealthy(monitor)
+		evaluateDurationHealthy(monitor, nil, utc("09:00"))
 		Expect(verdict(monitor.Status, monitoringv1alpha1.ConditionDurationHealthy)).To(Equal(want))
 	},
 		Entry(nil, "S600", int32(0), "Unknown CheckDisabled: maxDurationSeconds is unset"),
@@ -93,28 +95,64 @@ var _ = Describe("conditions", func() {
 
 	const t, f, u = metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionUnknown
 	DescribeTable("Ready repeats the first False condition, else the first Unknown one",
-		func(reconciled, schedule, execution, duration metav1.ConditionStatus, want string) {
+		func(reconciled, schedule, execution, success, duration metav1.ConditionStatus, want string) {
 			monitor := newMonitor()
 			setCondition(monitor, monitoringv1alpha1.ConditionDurationHealthy, duration, "D", "duration")
+			setCondition(monitor, monitoringv1alpha1.ConditionSuccessHealthy, success, "N", "success")
 			setCondition(monitor, monitoringv1alpha1.ConditionExecutionHealthy, execution, "E", "execution")
 			setCondition(monitor, monitoringv1alpha1.ConditionScheduleHealthy, schedule, "S", "schedule")
 			setCondition(monitor, monitoringv1alpha1.ConditionReconciled, reconciled, "R", "reconciled")
 			evaluateReady(monitor)
 			Expect(verdict(monitor.Status, monitoringv1alpha1.ConditionReady)).To(Equal(want))
 		},
-		Entry(nil, t, t, t, t, "True AllChecksPass: all SLO checks pass"),
-		Entry(nil, t, t, u, u, "Unknown E: ExecutionHealthy: execution"),
-		Entry(nil, t, u, t, f, "False D: DurationHealthy: duration"),
-		Entry(nil, t, f, f, f, "False S: ScheduleHealthy: schedule"),
-		Entry(nil, f, u, f, f, "False R: Reconciled: reconciled"),
+		Entry(nil, t, t, t, t, t, "True AllChecksPass: all SLO checks pass"),
+		Entry(nil, t, t, u, t, u, "Unknown E: ExecutionHealthy: execution"),
+		Entry(nil, t, u, t, t, f, "False D: DurationHealthy: duration"),
+		Entry(nil, t, t, t, f, f, "False N: SuccessHealthy: success"),
+		Entry(nil, t, t, f, f, f, "False E: ExecutionHealthy: execution"),
+		Entry(nil, t, f, f, f, f, "False S: ScheduleHealthy: schedule"),
+		Entry(nil, f, u, f, u, f, "False R: Reconciled: reconciled"),
 	)
+
+	DescribeTable("name the Job that holds back the next runs",
+		func(policy batchv1.ConcurrencyPolicy, active string, job batchv1.JobStatus, want string) {
+			cj := newCronJob("0 * * * *")
+			cj.Spec.ConcurrencyPolicy, cj.Status.Active = policy, []corev1.ObjectReference{{Name: active}}
+			r := newRig(cj, newMonitor())
+			r.setJob("a", job)
+			Expect(verdict(r.at("11:05"), monitoringv1alpha1.ConditionScheduleHealthy)).To(Equal("False ScheduleMissed: 2 missed runs (threshold 2)" + want))
+		},
+		Entry(nil, batchv1.ForbidConcurrent, "a", running("09:00"), ": concurrencyPolicy is Forbid and Job a is active"),
+		Entry("none under Allow", batchv1.AllowConcurrent, "a", running("09:00"), ""),
+		Entry("not one that has ended", batchv1.ForbidConcurrent, "a", succeeded("09:00", "09:10"), ""),
+		Entry("not one started by hand", batchv1.ForbidConcurrent, "b", running("09:00"), ""),
+	)
+
+	It("tell why the last run failed while its Job exists", func() {
+		r := hourly()
+		for _, name := range []string{"09", "10"} {
+			status := failed(name+":00", name+":10")
+			status.Conditions[0].Reason = "Reason" + name
+			r.setJob(name, status)
+		}
+		Expect(verdict(r.at("10:11"), monitoringv1alpha1.ConditionExecutionHealthy)).To(Equal(
+			"False ConsecutiveFailures: 2 consecutive failures (threshold 2): 10 failed with Reason10"))
+		for _, gone := range []func(){
+			func() { r.setJob("10", running("10:00")) }, // a stale read
+			func() { r.deleteJob("10") },
+		} {
+			gone()
+			Expect(verdict(r.at("10:12"), monitoringv1alpha1.ConditionExecutionHealthy)).To(Equal(
+				"False ConsecutiveFailures: 2 consecutive failures (threshold 2)"))
+		}
+	})
 
 	It("carry the generation they were computed for", func() {
 		r := hourly()
 		r.editMonitor(func(spec *monitoringv1alpha1.CronJobMonitorSpec) { spec.AlertAfterMissedRuns = 3 })
 		st := r.at("09:30")
 		Expect(st.ObservedGeneration).To(BeEquivalentTo(2))
-		Expect(st.Conditions).To(And(HaveLen(5), HaveEach(HaveField("ObservedGeneration", BeEquivalentTo(2)))))
+		Expect(st.Conditions).To(And(HaveLen(6), HaveEach(HaveField("ObservedGeneration", BeEquivalentTo(2)))))
 	})
 })
 

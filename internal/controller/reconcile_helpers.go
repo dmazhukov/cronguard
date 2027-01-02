@@ -44,9 +44,9 @@ func listOwnedJobs(ctx context.Context, c client.Client, namespace string, cronJ
 // history.Merge makes a terminal record permanent, so a phase guessed from
 // counters would latch a failure that a retry then recovers.
 //
-// The deciding condition's lastTransitionTime comes back too: completionTime
-// is set only on success, so it is a failed Job's only end time.
-func jobOutcome(job *batchv1.Job) (monitoringv1alpha1.ExecutionPhase, *metav1.Time) {
+// The deciding condition comes back too. completionTime is set only on success,
+// so the condition's lastTransitionTime is a failed Job's only end time.
+func jobOutcome(job *batchv1.Job) (monitoringv1alpha1.ExecutionPhase, *batchv1.JobCondition) {
 	for i := range job.Status.Conditions {
 		cond := &job.Status.Conditions[i]
 		if cond.Status != corev1.ConditionTrue {
@@ -61,7 +61,7 @@ func jobOutcome(job *batchv1.Job) (monitoringv1alpha1.ExecutionPhase, *metav1.Ti
 		default:
 			continue
 		}
-		return phase, &cond.LastTransitionTime
+		return phase, cond
 	}
 	return monitoringv1alpha1.ExecutionPhaseRunning, nil
 }
@@ -75,7 +75,7 @@ func jobToRecord(job *batchv1.Job) monitoringv1alpha1.ExecutionRecord {
 	}
 	end := job.Status.CompletionTime
 	if end == nil && phase == monitoringv1alpha1.ExecutionPhaseFailed {
-		end = decided
+		end = &decided.LastTransitionTime
 	}
 	if end != nil && !end.Before(&rec.StartTime) {
 		rec.EndTime = end
@@ -95,26 +95,24 @@ func recordRuns(cjm *monitoringv1alpha1.CronJobMonitor, jobs []batchv1.Job, now 
 	}
 
 	// A time left by a clock that ran ahead would stay the latest until then.
-	if st.LastScheduleTime != nil && st.LastScheduleTime.After(now) {
-		st.LastScheduleTime = nil
+	for _, last := range []**metav1.Time{&st.LastScheduleTime, &st.LastSuccessTime, &st.LastFailureTime} {
+		if fromFuture(*last, now) {
+			*last = nil
+		}
 	}
 	// The last times only move forward: a record leaves the history, the
 	// fact that the run happened does not.
 	for _, rec := range slices.Concat(st.RecentExecutions, incoming) {
-		// A start in the future comes from a wrong clock and would hide every
-		// miss until then.
-		if !rec.StartTime.After(now) {
-			st.LastScheduleTime = later(st.LastScheduleTime, rec.StartTime)
-		}
+		st.LastScheduleTime = later(st.LastScheduleTime, rec.StartTime, now)
 		end := rec.StartTime
 		if rec.EndTime != nil {
 			end = *rec.EndTime
 		}
 		switch rec.Phase {
 		case monitoringv1alpha1.ExecutionPhaseSucceeded:
-			st.LastSuccessTime = later(st.LastSuccessTime, end)
+			st.LastSuccessTime = later(st.LastSuccessTime, end, now)
 		case monitoringv1alpha1.ExecutionPhaseFailed:
-			st.LastFailureTime = later(st.LastFailureTime, end)
+			st.LastFailureTime = later(st.LastFailureTime, end, now)
 		}
 	}
 
@@ -127,11 +125,38 @@ func recordRuns(cjm *monitoringv1alpha1.CronJobMonitor, jobs []batchv1.Job, now 
 	})
 }
 
-func later(a *metav1.Time, b metav1.Time) *metav1.Time {
-	if a != nil && !b.After(a.Time) {
+// oldestRunning returns the Job that has been running the longest, nil if none
+// is. One that is suspended, or waits in a queue and has no startTime, is not.
+func oldestRunning(jobs []batchv1.Job) *batchv1.Job {
+	var oldest *batchv1.Job
+	for i := range jobs {
+		job := &jobs[i]
+		phase, _ := jobOutcome(job)
+		if phase != monitoringv1alpha1.ExecutionPhaseRunning || job.Status.StartTime == nil || ptr.Deref(job.Spec.Suspend, false) {
+			continue
+		}
+		if oldest == nil || job.Status.StartTime.Before(oldest.Status.StartTime) {
+			oldest = job
+		}
+	}
+	return oldest
+}
+
+// later returns the later of a and b, but never a b from the future.
+func later(a *metav1.Time, b metav1.Time, now time.Time) *metav1.Time {
+	if fromFuture(&b, now) || a != nil && !b.After(a.Time) {
 		return a
 	}
 	return &b
+}
+
+// maxSkew is how far the clocks of two nodes in a working cluster may differ.
+const maxSkew = time.Minute
+
+// fromFuture tells that t comes from a wrong clock. Taken at its word, it would
+// hide every miss and every success until then.
+func fromFuture(t *metav1.Time, now time.Time) bool {
+	return t != nil && t.After(now.Add(maxSkew))
 }
 
 // recordDrift sets how late the latest run started, unless it ran before since,

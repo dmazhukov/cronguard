@@ -127,7 +127,7 @@ var _ = Describe("run history", func() {
 			for i := range overtaking {
 				hour := fmt.Sprintf("%d:", 10+i)
 				r.setJob("quick"+hour, succeeded(hour+"00", hour+"05"))
-				Expect(verdict(r.at(hour+"06"), monitoringv1alpha1.ConditionReady)).To(HavePrefix("True"))
+				Expect(verdict(r.at(hour+"06"), monitoringv1alpha1.ConditionReady)).To(HavePrefix("False StillRunning: DurationHealthy: slow "))
 			}
 			r.setJob("slow", failed("09:00", "15:10"))
 			st := r.at("15:11")

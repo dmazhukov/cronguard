@@ -15,6 +15,8 @@ User-visible impact: the Job's downstream output is now stale and getting staler
    kubectl get cronjobmonitor <name> -n <ns> -o json \
      | jq '.status | {missedRuns, lastScheduleTime, nextExpectedTime, conditions}'
    ```
+   Under `concurrencyPolicy: Forbid` the message of `ScheduleHealthy` names the Job that is still active and keeps the next ones from starting.
+
    `missedRuns` counts the slots missed since the last run started, the CronJob was created or resumed, or its schedule or time zone changed, whichever came last; `nextExpectedTime` is the slot CronGuard is waiting on.
 2. Check the underlying CronJob spec — the most common gating settings live here:
    ```bash

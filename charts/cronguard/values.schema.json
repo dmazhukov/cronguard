@@ -87,6 +87,8 @@
           "properties": {
             "scheduleMissed": {"$ref": "#/$defs/thresholdSpec"},
             "consecutiveFailures": {"$ref": "#/$defs/thresholdSpec"},
+            "stillRunning": {"$ref": "#/$defs/thresholdSpec"},
+            "noRecentSuccess": {"$ref": "#/$defs/thresholdSpec"},
             "durationExceeded": {"$ref": "#/$defs/thresholdSpec"},
             "notReady": {"$ref": "#/$defs/thresholdSpec"},
             "operatorDown": {"$ref": "#/$defs/thresholdSpec"},
